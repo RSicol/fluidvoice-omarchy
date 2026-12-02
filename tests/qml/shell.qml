@@ -8,6 +8,11 @@ import qs.Commons as Commons
 // the read-back after a write, the confirmation before a delete, and the
 // read-only replacements tab.
 //
+// Each step waits for the helper process the step before it started to finish
+// and for its read-back to show up, instead of advancing on a fixed tick: a
+// loaded machine must not turn a correct plugin into a failed check. The 45 s
+// kill timer in tests/qml_logic.py is the bound.
+//
 // Run through tests/qml_logic.py, which builds the module links this needs.
 ShellRoot {
   Item {
@@ -80,6 +85,32 @@ ShellRoot {
       return null
     }
 
+    // The edit field of a row, found the way a user would: the text field that
+    // shows that word is the one sitting in the row's edit form.
+    function findChild(item, predicate) {
+      if (item === null || item === undefined) return null
+      var list = item.children || []
+      for (var i = 0; i < list.length; i++) {
+        if (predicate(list[i])) return list[i]
+        var found = findChild(list[i], predicate)
+        if (found !== null) return found
+      }
+      return null
+    }
+
+    function editFieldFor(text) {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.text !== undefined && item.placeholderText !== undefined
+          && String(item.text).indexOf(text) === 0
+      })
+    }
+
+    // True once no helper process is outstanding, so a step can look at the
+    // read-back instead of at a timer.
+    function settled() {
+      return widget.service !== null && widget.service.busy === false
+    }
+
     function tally() {
       if (failures === 0) console.log("  ALL OK")
       else console.log("  " + failures + " FAILED")
@@ -88,15 +119,15 @@ ShellRoot {
     property bool finished: false
 
     Timer {
-      // A fixed timeline: each step is a few hundred milliseconds after the
-      // helper call the one before it started, well inside its 3 s timeout.
-      interval: 350
+      interval: 60
       repeat: true
       running: !harness.finished
       onTriggered: harness.advance()
     }
 
     function advance() {
+      if (widget.service === null) return
+
       if (step === 0) {
         var button = iconButton()
         checkTrue("the bar icon exists", button !== null)
@@ -112,8 +143,10 @@ ShellRoot {
         step = 1
         return
       }
+
       if (step === 1) {
         // setOpen() is what the panel calls when it opens; it refreshes too.
+        if (!harness.settled() || widget.service.reachable !== true || words().length !== 3) return
         var loaded = widget.service
         checkTrue("the service reached FluidVoice", loaded.reachable === true)
         check("the API version is the one the helper tested against", loaded.version, "1.6.13")
@@ -122,12 +155,16 @@ ShellRoot {
         step = 2
         return
       }
+
       if (step === 2) {
+        if (!harness.settled()) return
         checkTrue("a word can be added", widget.service.addWord("Ritzelwelle", "1.4", "Ritzel welle"))
         step = 3
         return
       }
+
       if (step === 3) {
+        if (!harness.settled() || words().length !== 4) return
         check("the read-back shows the new word", harness.wordsText(), "Ansible,Kubergruen,Zahnradpumpe,Ritzelwelle")
         var added = harness.wordByText("Ritzelwelle")
         check("the weight arrived", added ? String(added.weight) : "missing", "1.4")
@@ -135,15 +172,19 @@ ShellRoot {
         step = 4
         return
       }
+
       if (step === 4) {
         // Editing goes through the panel, which validates before writing.
+        if (!harness.settled()) return
         var panel = widget.panel
         panel.editingText = "Kubergruen"
         checkTrue("the panel accepts the edit", panel.saveEdit("Kubergruen klein", "1.9", ""))
         step = 5
         return
       }
+
       if (step === 5) {
+        if (!harness.settled() || harness.wordByText("Kubergruen klein") === null) return
         check("the rename replaced the word in place", harness.wordsText(), "Ansible,Kubergruen klein,Zahnradpumpe,Ritzelwelle")
         var renamed = harness.wordByText("Kubergruen klein")
         check("the edited weight arrived", renamed ? String(renamed.weight) : "missing", "1.9")
@@ -151,8 +192,10 @@ ShellRoot {
         step = 6
         return
       }
+
       if (step === 6) {
         // Deleting always asks first; the dialog is driven by deleteTarget.
+        if (!harness.settled()) return
         var panel = widget.panel
         panel.askDelete("Ansible")
         check("delete asks before writing", panel.deleteTarget, "Ansible")
@@ -161,20 +204,26 @@ ShellRoot {
         step = 7
         return
       }
+
       if (step === 7) {
+        if (!harness.settled()) return
         checkTrue("the confirmed delete was sent", widget.service.deleteWord("Ansible"))
         step = 8
         return
       }
+
       if (step === 8) {
+        if (!harness.settled() || harness.wordByText("Ansible") !== null) return
         check("the word is gone after the read-back", harness.wordsText(), "Kubergruen klein,Zahnradpumpe,Ritzelwelle")
         var panel = widget.panel
         panel.tab = "rules"
         step = 9
         return
       }
+
       if (step === 9) {
         var service = widget.service
+        if (!harness.settled() || service.rules.length !== 2) return
         checkTrue("replacements were read", service.rulesLoaded === true)
         check("both replacements arrived", service.rules.length, 2)
         check("a replacement keeps its id", String(service.rules[0].id || "").length > 0, true)
@@ -182,11 +231,73 @@ ShellRoot {
         step = 10
         return
       }
+
       if (step === 10) {
+        if (!harness.settled()) return
         check("the local validation rejects a duplicate", widget.panel.addWord("Zahnradpumpe", "", "") === false, true)
-        check("an unreachable endpoint is reported, not retried", true, true)
-        harness.tally()
+        var panel = widget.panel
+        panel.tab = "words"
+        panel.ensureContent()
         step = 11
+        return
+      }
+
+      if (step === 11) {
+        if (!harness.settled() || widget.panel.loadedContent === null) return
+        var panel = widget.panel
+        panel.editingText = "Zahnradpumpe"
+        var field = harness.editFieldFor("Zahnradpumpe")
+        checkTrue("the row opened its edit form", field !== null)
+        if (field !== null) field.text = "Zahnradpumpe zwei"
+        var rowsBefore = panel.filteredWords
+        // The same call the periodic timer makes while the panel is open.
+        widget.service.refreshWords()
+        checkTrue("a re-read while a word is being edited spawns nothing", widget.service.refreshing === false)
+        checkTrue("a re-read while a word is being edited keeps the rows", panel.filteredWords === rowsBefore)
+        check("the row stays open in edit mode", panel.editingText, "Zahnradpumpe")
+        checkTrue("the typed text survives the re-read", field !== null && field.text === "Zahnradpumpe zwei")
+        checkTrue("the edit field is the same one, so it keeps the focus", harness.editFieldFor("Zahnradpumpe") === field)
+        step = 12
+        return
+      }
+
+      if (step === 12) {
+        var panel = widget.panel
+        panel.cancelEdit()
+        widget.service.refreshWords()
+        checkTrue("a re-read reads the list once the edit is closed", widget.service.refreshing === true)
+        step = 13
+        return
+      }
+
+      if (step === 13) {
+        if (!harness.settled()) return
+        checkTrue("the re-read after the edit succeeded", widget.service.hasError === false)
+        // A closed port must be reported as a connection failure, not hidden
+        // behind a parse error and not retried.
+        widget.settings = ({ baseUrl: "http://127.0.0.1:1", apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
+        step = 14
+        return
+      }
+
+      if (step === 14) {
+        if (!harness.settled() || widget.service.hasError !== true) return
+        checkTrue("an unreachable endpoint is reported", widget.service.hasError === true)
+        check("the failure is a connection failure", widget.service.errorKind, "connection")
+        checkTrue("the service does not claim the Mac is reachable", widget.service.reachable === false)
+        checkTrue("the failure names the endpoint that refused", String(widget.service.errorDetail).length > 0)
+        step = 15
+        return
+      }
+
+      if (step === 15) {
+        if (!harness.settled()) return
+        check("the same failure is still shown, not retried away", widget.service.errorKind, "connection")
+        checkTrue("nothing is being retried in the background", widget.service.busy === false)
+        harness.tally()
+        step = 16
         return
       }
     }

@@ -17,6 +17,101 @@ function loadModel() {
 
 const Model = loadModel()
 
+// Reading the shipped SVG is the point of one test, so the document is parsed
+// into elements, attributes and path commands rather than searched for text.
+function parseSvgElements(source) {
+  const elements = []
+  const tag = /<\s*([A-Za-z][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)\/?>/g
+  let match
+  while ((match = tag.exec(source)) !== null) {
+    const attributes = {}
+    const attribute = /([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g
+    let found
+    while ((found = attribute.exec(match[2])) !== null) {
+      attributes[found[1]] = found[2].slice(1, -1)
+    }
+    elements.push({ name: match[1], attributes: attributes })
+  }
+  return elements
+}
+
+// M/L/H/V/Z in absolute or relative form, normalized to subpaths of absolute
+// points, which is every command the glyph needs.
+function pathGeometry(data) {
+  const tokens = String(data).match(/[A-Za-z]|-?(?:\d+\.?\d*|\.\d+)/g) || []
+  const subpaths = []
+  let subpath = null
+  let command = ""
+  let x = 0
+  let y = 0
+  let index = 0
+
+  const round = (value) => (Object.is(Math.round(value * 1000) / 1000, -0) ? 0 : Math.round(value * 1000) / 1000)
+  const number = () => {
+    const token = tokens[index++]
+    const value = Number(token)
+    if (token === undefined || !isFinite(value)) {
+      throw new Error("unexpected " + JSON.stringify(token) + " in path " + JSON.stringify(data))
+    }
+    return round(value)
+  }
+  const lineTo = (nx, ny) => {
+    if (subpath === null) throw new Error("path starts with a line: " + JSON.stringify(data))
+    subpath.points.push([round(nx), round(ny)])
+    x = nx
+    y = ny
+  }
+
+  while (index < tokens.length) {
+    if (/^[A-Za-z]$/.test(tokens[index])) {
+      command = tokens[index++]
+      if (/^[Zz]$/.test(command)) {
+        if (subpath === null) throw new Error("empty path " + JSON.stringify(data))
+        subpath.closed = true
+        x = subpath.points[0][0]
+        y = subpath.points[0][1]
+        continue
+      }
+    }
+    const relative = command === command.toLowerCase()
+    const letter = command.toUpperCase()
+    if (letter === "M") {
+      const nx = number() + (relative ? x : 0)
+      const ny = number() + (relative ? y : 0)
+      subpath = { points: [[round(nx), round(ny)]], closed: false }
+      subpaths.push(subpath)
+      x = subpath.points[0][0]
+      y = subpath.points[0][1]
+      command = relative ? "l" : "L"
+    } else if (letter === "L") {
+      const nx = number()
+      const ny = number()
+      lineTo(nx + (relative ? x : 0), ny + (relative ? y : 0))
+    } else if (letter === "H") {
+      const nx = number()
+      lineTo(nx + (relative ? x : 0), y)
+    } else if (letter === "V") {
+      const ny = number()
+      lineTo(x, ny + (relative ? y : 0))
+    } else {
+      throw new Error("unsupported command " + JSON.stringify(command) + " in path " + JSON.stringify(data))
+    }
+  }
+  return subpaths
+}
+
+function boundingBox(subpaths) {
+  const xs = []
+  const ys = []
+  for (const subpath of subpaths) {
+    for (const point of subpath.points) {
+      xs.push(point[0])
+      ys.push(point[1])
+    }
+  }
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}
+
 test("parseReply reads the last JSON line and nothing else", () => {
   assert.deepEqual(Model.parseReply('{"ok":true,"count":2}\n'), { ok: true, count: 2 })
   assert.deepEqual(Model.parseReply('\n\n{"ok":false,"kind":"limit"}\n\n'), { ok: false, kind: "limit" })
@@ -128,9 +223,37 @@ test("plain() neutralizes markup before it reaches a shared text sink", () => {
 
 test("the glyph is our own square badge and letter, drawn from the same paths as icons/fluidvoice.svg", () => {
   const svg = fs.readFileSync(path.join(__dirname, "..", "icons", "fluidvoice.svg"), "utf8")
-  assert.ok(svg.includes(Model.glyphBadgePath()), "badge path missing from the SVG")
-  assert.ok(svg.includes(Model.glyphPath()), "letter path missing from the SVG")
-  assert.ok(!/Assets\.car|MenuBarIcon|AppIcon/.test(svg), "the SVG must not reference FluidVoice's app artwork")
+  const elements = parseSvgElements(svg)
+  const root = elements[0]
+  assert.equal(root.name, "svg")
+  assert.equal(root.attributes.viewBox, "0 0 24 24")
+
+  const allowed = new Set(["svg", "title", "desc", "g", "path"])
+  for (const element of elements) {
+    assert.ok(allowed.has(element.name), "unexpected element: " + element.name)
+    for (const [name, value] of Object.entries(element.attributes)) {
+      assert.ok(!["href", "src", "xlink:href"].includes(name.toLowerCase()),
+        "the SVG must not reference artwork from outside itself: " + name)
+      assert.ok(!/url\s*\(/i.test(value), "the SVG must not reference artwork from outside itself: " + value)
+    }
+  }
+
+  const paths = elements.filter((element) => element.name === "path")
+  assert.equal(paths.length, 2)
+  const badge = pathGeometry(Model.glyphBadgePath())
+  const letter = pathGeometry(Model.glyphPath())
+  // Parsed into path commands, so the same shape spelled differently passes and
+  // a different shape fails.
+  assert.deepEqual(pathGeometry(paths[0].attributes.d), badge)
+  assert.deepEqual(pathGeometry(paths[1].attributes.d), letter)
+  // The badge only reads as a frame because of the even-odd cut-out.
+  assert.equal(paths[0].attributes["fill-rule"], "evenodd")
+  // Independent geometry: a 24-unit badge inset by 2, a cut-out inset by 5, and
+  // an F that stays inside it instead of spilling over the frame.
+  assert.deepEqual(boundingBox(badge), [2, 2, 22, 22])
+  assert.equal(badge.length, 2)
+  assert.deepEqual(boundingBox([badge[1]]), [5, 5, 19, 19])
+  assert.deepEqual(boundingBox(letter), [9, 7, 18, 18])
 })
 
 test("sameWords compares the list the panel shows with the read-back", () => {

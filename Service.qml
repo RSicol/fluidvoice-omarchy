@@ -44,10 +44,23 @@ Item {
 
   property bool refreshing: false
   property bool writing: false
+  // Set by the panel while a row is open in the editor: a background re-read
+  // would replace the list under the fields and lose what is typed in them.
+  property bool editing: false
   property int writeSeq: 0
   property var _writeQueue: []
   property string _writeKind: ""
   property bool _refreshAfterWrite: false
+  property bool _replyWhileEditing: false
+
+  // A reply that arrived while the editor was open is applied once it closes,
+  // so the list is never older than the last read for longer than that.
+  onEditingChanged: {
+    if (!editing && _replyWhileEditing) {
+      _replyWhileEditing = false
+      refreshWords()
+    }
+  }
 
   readonly property bool busy: statusProcess.running || wordsProcess.running
     || rulesProcess.running || writeProcess.running || _writeQueue.length > 0
@@ -101,6 +114,7 @@ Item {
   }
 
   function refreshWords() {
+    if (editing) return
     if (wordsProcess.running) {
       _refreshAfterWrite = true
       return
@@ -157,11 +171,23 @@ Item {
         rules = Model.ruleList(payload)
         rulesLoaded = true
       } else if (kind !== "status") {
-        words = Model.wordList(payload)
+        if (editing) _replyWhileEditing = true
+        else words = Model.wordList(payload)
       }
     }
     notice = payload.warning !== undefined && payload.warning !== null ? String(payload.warning) : ""
     return true
+  }
+
+  // One reply from the helper: the JSON line it printed, or - when it printed
+  // nothing at all - its own stderr, which is where a missing interpreter or a
+  // mistyped helper path speaks.
+  function applyProcessReply(kind, out, err) {
+    var raw = String(out.text === undefined || out.text === null ? "" : out.text)
+    var payload = Model.parseReply(raw)
+    if (applyReply(kind, payload)) return
+    var stderr = String(err.text === undefined || err.text === null ? "" : err.text).trim()
+    if (raw.trim() === "" && stderr !== "") setFailure(payload.kind || "parse", stderr)
   }
 
   // -- writes ---------------------------------------------------------------
@@ -230,7 +256,7 @@ Item {
     // Polls only while the panel is open, so a closed panel costs nothing.
     interval: root.refreshIntervalSec * 1000
     repeat: true
-    running: root.panelOpen && root.helperPath !== ""
+    running: root.panelOpen && !root.editing && root.helperPath !== ""
     onTriggered: root.refreshWords()
   }
 
@@ -250,10 +276,7 @@ Item {
     stdout: StdioCollector { id: statusOut; waitForEnd: true }
     stderr: StdioCollector { id: statusErr; waitForEnd: true }
     onExited: function(exitCode) {
-      var payload = Model.parseReply(statusOut.text)
-      if (!root.applyReply("status", payload) && root.errorDetail === "") {
-        root.setFailure("parse", String(statusErr.text || "no answer from bin/fvctl.py"))
-      }
+      root.applyProcessReply("status", statusOut, statusErr)
     }
   }
 
@@ -265,10 +288,7 @@ Item {
     stderr: StdioCollector { id: wordsErr; waitForEnd: true }
     onExited: function(exitCode) {
       root.refreshing = false
-      var payload = Model.parseReply(wordsOut.text)
-      if (!root.applyReply("words", payload) && root.errorDetail === "") {
-        root.setFailure("parse", String(wordsErr.text || "no answer from bin/fvctl.py"))
-      }
+      root.applyProcessReply("words", wordsOut, wordsErr)
       if (root._refreshAfterWrite) {
         root._refreshAfterWrite = false
         root.refreshWords()
@@ -283,10 +303,7 @@ Item {
     stdout: StdioCollector { id: rulesOut; waitForEnd: true }
     stderr: StdioCollector { id: rulesErr; waitForEnd: true }
     onExited: function(exitCode) {
-      var payload = Model.parseReply(rulesOut.text)
-      if (!root.applyReply("rules", payload) && root.errorDetail === "") {
-        root.setFailure("parse", String(rulesErr.text || "no answer from bin/fvctl.py"))
-      }
+      root.applyProcessReply("rules", rulesOut, rulesErr)
     }
   }
 
@@ -298,10 +315,7 @@ Item {
     stderr: StdioCollector { id: writeErr; waitForEnd: true }
     onExited: function(exitCode) {
       var kind = root._writeKind
-      var payload = Model.parseReply(writeOut.text)
-      if (!root.applyReply(kind, payload) && root.errorDetail === "") {
-        root.setFailure("parse", String(writeErr.text || "no answer from bin/fvctl.py"))
-      }
+      root.applyProcessReply(kind, writeOut, writeErr)
       root.writing = false
       root._writeKind = ""
       if (root._writeQueue.length === 0) settleTimer.restart()

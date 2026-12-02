@@ -52,17 +52,21 @@ KeyboardPanel {
   }
 
   onOpenChanged: {
-    fv.setOpen(open)
     if (open) {
       query = ""
       editingText = ""
       deleteTarget = ""
+    }
+    fv.setOpen(open)
+    if (open) {
       if (tab === "rules") fv.refreshRules()
       Qt.callLater(function() {
         if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
       })
     }
   }
+
+  onEditingTextChanged: fv.editing = editingText !== ""
 
   onTabChanged: {
     if (tab === "rules" && !fv.rulesLoaded) fv.refreshRules()

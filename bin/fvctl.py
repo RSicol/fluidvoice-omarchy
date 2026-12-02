@@ -460,9 +460,10 @@ def cmd_words_update(client, args):
     if aliases_value:
         entry["aliases"] = aliases_value
 
-    if new_text.lower() == current["text"].lower():
-        # Same word, new weight/aliases: append's upsert rewrites it in place and
-        # leaves every other entry untouched.
+    renamed = new_text.lower() != current["text"].lower()
+    if not renamed:
+        # Same word (a case-only edit included), new weight/aliases: append's
+        # upsert rewrites it in place and leaves every other entry untouched.
         _post_words(client, "append", [entry])
     else:
         if find_word(before, new_text) >= 0:
@@ -474,7 +475,7 @@ def cmd_words_update(client, args):
         _post_words(client, "replace", updated)
 
     result = _read_back(client, len(before), expect_text=new_text)
-    if new_text != current["text"]:
+    if renamed:
         if find_word(result["items"], current["text"]) >= 0:
             raise FvError("readback", "the old word is still in the list after renaming", EXIT_READBACK)
         result["renamedFrom"] = current["text"]

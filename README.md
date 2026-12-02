@@ -92,7 +92,7 @@ Settings (also in the plugin's entry in `~/.config/omarchy/shell.json`):
 | `baseUrl` | `http://127.0.0.1:47733` | Where the Local API is reachable from this machine. Must be loopback. |
 | `apiPort` | `47733` | Port FluidVoice itself listens on. Goes into the `Host` header. |
 | `python` | `python3` | Interpreter for `bin/fvctl.py`. |
-| `refreshIntervalSec` | `30` | Re-read while the panel is open. A closed panel costs nothing. |
+| `refreshIntervalSec` | `30` | Re-read while the panel is open, paused while a row is being edited. A closed panel costs nothing. |
 
 ## Remove
 
@@ -160,9 +160,9 @@ python3 tests/render_preview.py            # regenerate preview.png
 `tests/qml_logic.py` runs `quickshell -p` offscreen against
 `tools/fake-fluidvoice.py` and drives the real `BarWidget.qml`,
 `FluidVoicePanel.qml` and `Service.qml`: it reads a list, adds a word, renames
-it, deletes it behind the confirmation, and lists the replacements. It needs
-`quickshell` and Omarchy's shell modules and fails (not skips) when either is
-missing.
+it, deletes it behind the confirmation, lists the replacements, and checks that
+a re-read does not throw away an open edit form. It needs `quickshell` and
+Omarchy's shell modules and fails (not skips) when either is missing.
 
 `tools/fake-fluidvoice.py` is also useful by hand while developing:
 

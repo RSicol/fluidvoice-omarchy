@@ -192,6 +192,16 @@ class Writes(HelperCase):
         self.assertEqual(payload["count"], 3)
         self.assertEqual(payload["renamedFrom"], "Zahnradpumpe")
 
+    def test_case_only_rename_is_a_change_and_not_a_failed_readback(self):
+        code, payload = self.run_helper("words", "update", "--text", "Ansible", "--new-text", "ANSIBLE")
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["readback"])
+        self.assertEqual(payload["count"], 3)
+        texts = [item["text"] for item in payload["items"]]
+        self.assertIn("ANSIBLE", texts)
+        self.assertNotIn("Ansible", texts)
+
     def test_update_of_missing_word_is_notfound(self):
         code, payload = self.run_helper("words", "update", "--text", "GibtEsNicht", "--weight", "1.1")
         self.assertEqual(code, 8)

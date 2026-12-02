@@ -1,0 +1,635 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Quickshell
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "Model.js" as Model
+
+// The popup half: a small dictionary editor for FluidVoice on the Mac.
+// It reads the whole list from FluidVoice, and every change goes out as a
+// helper call whose answer (the read-back) replaces what the panel shows.
+// Words can be added, edited and deleted; replacements are read-only here.
+KeyboardPanel {
+  id: panel
+
+  // anchorItem is required by KeyboardPanel itself and arrives with the
+  // creation below; re-declaring it here would shadow the base property.
+  property QtObject bar: null
+  property var settings: ({})
+  property var hostWidget: null
+  property string pluginDir: ""
+
+  readonly property var service: fv
+
+  property string tab: "words"
+  property string query: ""
+  property string editingText: ""
+  property string deleteTarget: ""
+
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color dim: Qt.darker(foreground, 1.55)
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  readonly property color accent: Commons.Color.accent
+
+  readonly property var filteredWords: Model.filterWords(fv.words, query)
+  readonly property var filteredRules: Model.filterRules(fv.rules, query)
+  readonly property string counter: Model.counterText(fv.words.length, fv.wordLimit)
+  readonly property bool atLimit: Model.limitReached(fv.words.length, fv.wordLimit)
+
+  contentWidth: panel.fittedContentWidth(Style.space(430))
+  contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(640))
+
+  function toggle() { open = !open }
+  function show() { open = true }
+  function hide() { open = false }
+
+  function refresh() {
+    fv.refresh()
+  }
+
+  onOpenChanged: {
+    fv.setOpen(open)
+    if (open) {
+      query = ""
+      editingText = ""
+      deleteTarget = ""
+      if (tab === "rules") fv.refreshRules()
+      Qt.callLater(function() {
+        if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
+      })
+    }
+  }
+
+  onTabChanged: {
+    if (tab === "rules" && !fv.rulesLoaded) fv.refreshRules()
+  }
+
+  function askDelete(text) {
+    deleteTarget = String(text || "")
+  }
+
+  function cancelEdit() {
+    editingText = ""
+  }
+
+  function saveEdit(text, weight, aliases) {
+    var checked = Model.validateWord(text, fv.words, editingText)
+    if (!checked.ok) {
+      fv.setFailure("usage", checked.reason)
+      return false
+    }
+    var current = editingText
+    if (!fv.updateWord(current, checked.value, weight, aliases)) return false
+    editingText = ""
+    return true
+  }
+
+  function addWord(text, weight, aliases) {
+    var checked = Model.canSubmitWord(text, fv.words, "", fv.words.length, fv.wordLimit)
+    if (!checked.ok) {
+      fv.setFailure("usage", checked.reason)
+      return false
+    }
+    return fv.addWord(checked.value, weight, aliases)
+  }
+
+  // A local validation reason arrives as a token ("word.duplicate"); anything
+  // else is the helper's own sentence and is shown as it came. Both are
+  // neutralized first, since both can reach a shared tooltip or dialog.
+  function readable(text) {
+    var value = Model.plain(text)
+    if (/^[a-z]+\.[a-zA-Z]+$/.test(value)) return strings.t(value, value)
+    return value
+  }
+
+  readonly property string metaText: {
+    if (fv.hasError) return readable(fv.errorDetail) || strings.t("state.error", "FluidVoice is not reachable")
+    if (!fv.statusKnown) return strings.t("state.connecting", "Talking to FluidVoice…")
+    if (fv.version !== "") return strings.t("state.connected", "connected") + " · v" + Model.plain(fv.version)
+    return strings.t("state.connected", "connected")
+  }
+
+  readonly property string hintText: {
+    if (fv.hasError) {
+      if (fv.errorKind === "connection" || fv.errorKind === "timeout") return strings.t("hint.tunnel", "Is the FluidVoice tunnel running?")
+      if (fv.errorKind === "http") return strings.t("hint.http", "FluidVoice refused the request. Check the endpoint and the Host port in the plugin settings.")
+      if (fv.errorKind === "parse") return strings.t("hint.parse", "FluidVoice answered in a way this plugin does not understand. The tested version is 1.6.13.")
+      return ""
+    }
+    if (fv.notice !== "") return readable(fv.notice)
+    return ""
+  }
+
+  Service {
+    id: fv
+    settings: panel.settings
+    pluginDir: panel.pluginDir
+  }
+
+  content: Component {
+    PanelKeyCatcher {
+      id: catcher
+      anchors.fill: parent
+      implicitHeight: column.implicitHeight
+      // Free typing: while a field is focused (or a word is being edited) the
+      // key catcher steps aside and the fields get every key, j/k/h/l included.
+      blocked: panel.editingText !== "" || titleField.activeFocus || weightField.activeFocus
+        || aliasField.activeFocus || searchField.activeFocus
+      onCloseRequested: panel.close()
+
+      // Defined here because the fields it reads live inside this component:
+      // an id from a lazy Component is not reachable from the panel root.
+      function submitWord() {
+        if (panel.addWord(titleField.text, weightField.text, aliasField.text)) {
+          titleField.text = ""
+          weightField.text = ""
+          aliasField.text = ""
+          return true
+        }
+        return false
+      }
+
+      Flickable {
+        id: flick
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: column.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        Column {
+          id: column
+          width: flick.width
+          spacing: Style.space(10)
+
+          // -- hero -------------------------------------------------------
+          RowLayout {
+            width: parent.width
+            spacing: Style.space(10)
+
+            FvGlyph {
+              Layout.preferredWidth: Style.font.display
+              Layout.preferredHeight: Style.font.display
+              size: Style.font.display
+              color: panel.accent
+              opacity: fv.reachable ? 1.0 : 0.6
+            }
+
+            ColumnLayout {
+              Layout.fillWidth: true
+              spacing: 0
+
+              Text {
+                textFormat: Text.PlainText
+                text: strings.t("panel.title", "FluidVoice")
+                color: panel.foreground
+                font.family: panel.fontFamily
+                font.pixelSize: Style.font.title
+                font.weight: Font.DemiBold
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: panel.metaText
+                color: fv.hasError ? Commons.Color.urgent : panel.dim
+                font.family: panel.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+              }
+            }
+
+            Button {
+              text: strings.t("action.refresh", "Refresh")
+              fontSize: Style.font.bodySmall
+              bordered: true
+              foreground: panel.foreground
+              fontFamily: panel.fontFamily
+              onClicked: panel.refresh()
+            }
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            visible: text !== ""
+            width: parent.width
+            text: panel.hintText
+            color: fv.hasError ? Commons.Color.urgent : panel.dim
+            font.family: panel.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+          }
+
+          // -- tabs -------------------------------------------------------
+          RowLayout {
+            width: parent.width
+            spacing: Style.space(6)
+
+            Button {
+              text: strings.t("tab.words", "Words") + " (" + panel.counter + ")"
+              selected: panel.tab === "words"
+              fontSize: Style.font.bodySmall
+              foreground: panel.foreground
+              fontFamily: panel.fontFamily
+              onClicked: panel.tab = "words"
+            }
+
+            Button {
+              text: strings.t("tab.rules", "Replacements") + " (" + fv.rules.length + ")"
+              selected: panel.tab === "rules"
+              fontSize: Style.font.bodySmall
+              foreground: panel.foreground
+              fontFamily: panel.fontFamily
+              onClicked: panel.tab = "rules"
+            }
+
+            Item { Layout.fillWidth: true }
+          }
+
+          TextField {
+            id: searchField
+            width: parent.width
+            placeholderText: panel.tab === "words"
+              ? strings.t("field.searchWords", "Search words and aliases")
+              : strings.t("field.searchRules", "Search triggers and replacements")
+            foreground: panel.foreground
+            onTextChanged: panel.query = text
+            Keys.onEscapePressed: {
+              if (text !== "") panel.query = ""
+              else panel.close()
+            }
+          }
+
+          // -- words ------------------------------------------------------
+          Column {
+            visible: panel.tab === "words"
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+              textFormat: Text.PlainText
+              visible: panel.filteredWords.length === 0
+              width: parent.width
+              text: fv.words.length === 0
+                ? strings.t("words.empty", "No custom words yet.")
+                : strings.t("words.noMatch", "No word matches the search.")
+              color: panel.dim
+              font.family: panel.fontFamily
+              font.pixelSize: Style.font.body
+              horizontalAlignment: Text.AlignHCenter
+            }
+
+            Column {
+              id: wordColumn
+              width: parent.width
+              spacing: Style.space(6)
+
+              Repeater {
+                model: panel.filteredWords
+
+                delegate: ColumnLayout {
+                  id: wordRow
+                  required property var modelData
+                  required property int index
+
+                  readonly property bool isEditing: panel.editingText === modelData.text
+
+                  width: wordColumn.width
+                  spacing: Style.space(4)
+
+                  RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Style.space(8)
+
+                    Text {
+                      Layout.fillWidth: true
+                      textFormat: Text.PlainText
+                      text: Model.plain(wordRow.modelData.text)
+                      color: panel.foreground
+                      font.family: panel.fontFamily
+                      font.pixelSize: Style.font.body
+                      elide: Text.ElideRight
+                    }
+
+                    Text {
+                      textFormat: Text.PlainText
+                      text: Model.weightText(wordRow.modelData.weight)
+                      color: panel.dim
+                      font.family: panel.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                    }
+
+                    Button {
+                      text: strings.t("word.edit", "Edit")
+                      fontSize: Style.font.bodySmall
+                      foreground: panel.foreground
+                      fontFamily: panel.fontFamily
+                      enabled: !wordRow.isEditing
+                      onClicked: panel.editingText = wordRow.modelData.text
+                    }
+
+                    Button {
+                      text: strings.t("word.delete", "Delete")
+                      fontSize: Style.font.bodySmall
+                      foreground: Commons.Color.urgent
+                      fontFamily: panel.fontFamily
+                      enabled: !wordRow.isEditing
+                      onClicked: panel.askDelete(wordRow.modelData.text)
+                    }
+                  }
+
+                  // Aliases get their own line: the app lower-cases and sorts
+                  // them, and a line of its own keeps a long list readable.
+                  Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    visible: wordRow.modelData.aliases.length > 0
+                    text: Model.aliasText(wordRow.modelData.aliases)
+                    color: panel.dim
+                    font.family: panel.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    elide: Text.ElideRight
+                  }
+
+                  ColumnLayout {
+                    id: editColumn
+                    visible: wordRow.isEditing
+                    Layout.fillWidth: true
+                    spacing: Style.space(4)
+
+                    onVisibleChanged: if (visible) Qt.callLater(function() { editField.forceActiveFocus() })
+
+                    TextField {
+                      id: editField
+                      Layout.fillWidth: true
+                      text: Model.plain(wordRow.modelData.text)
+                      foreground: panel.foreground
+                      placeholderText: strings.t("field.word", "Word")
+                      Keys.onReturnPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                      Keys.onEnterPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                      Keys.onEscapePressed: panel.cancelEdit()
+                    }
+
+                    RowLayout {
+                      Layout.fillWidth: true
+                      spacing: Style.space(6)
+
+                      TextField {
+                        id: editWeightField
+                        Layout.preferredWidth: Style.space(90)
+                        text: Model.weightText(wordRow.modelData.weight)
+                        foreground: panel.foreground
+                        placeholderText: strings.t("field.weight", "Weight")
+                        Keys.onReturnPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                        Keys.onEnterPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                        Keys.onEscapePressed: panel.cancelEdit()
+                      }
+
+                      TextField {
+                        id: editAliasField
+                        Layout.fillWidth: true
+                        text: Model.aliasText(wordRow.modelData.aliases)
+                        foreground: panel.foreground
+                        placeholderText: strings.t("field.aliases", "Aliases, comma separated")
+                        Keys.onReturnPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                        Keys.onEnterPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                        Keys.onEscapePressed: panel.cancelEdit()
+                      }
+                    }
+
+                    RowLayout {
+                      Layout.fillWidth: true
+                      spacing: Style.space(6)
+
+                      Button {
+                        text: strings.t("action.save", "Save")
+                        fontSize: Style.font.bodySmall
+                        selected: true
+                        foreground: panel.foreground
+                        fontFamily: panel.fontFamily
+                        onClicked: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                      }
+
+                      Button {
+                        text: strings.t("action.cancel", "Cancel")
+                        fontSize: Style.font.bodySmall
+                        foreground: panel.foreground
+                        fontFamily: panel.fontFamily
+                        onClicked: panel.cancelEdit()
+                      }
+
+                      Item { Layout.fillWidth: true }
+                    }
+                  }
+
+                  PanelSeparator { Layout.fillWidth: true; foreground: panel.foreground }
+                }
+              }
+            }
+
+            PanelSectionHeader {
+              text: strings.t("words.add", "Add a word")
+              foreground: panel.foreground
+              fontFamily: panel.fontFamily
+            }
+
+            RowLayout {
+              width: parent.width
+              spacing: Style.space(6)
+
+              TextField {
+                id: titleField
+                Layout.fillWidth: true
+                placeholderText: strings.t("field.word", "Word")
+                foreground: panel.foreground
+              }
+
+              TextField {
+                id: weightField
+                Layout.preferredWidth: Style.space(90)
+                placeholderText: strings.t("field.weight", "Weight")
+                foreground: panel.foreground
+                Keys.onReturnPressed: catcher.submitWord()
+                Keys.onEnterPressed: catcher.submitWord()
+              }
+            }
+
+            TextField {
+              id: aliasField
+              width: parent.width
+              placeholderText: strings.t("field.aliases", "Aliases, comma separated")
+              foreground: panel.foreground
+              Keys.onReturnPressed: catcher.submitWord()
+              Keys.onEnterPressed: catcher.submitWord()
+            }
+
+            RowLayout {
+              width: parent.width
+              spacing: Style.space(8)
+
+              Button {
+                text: fv.writing
+                  ? strings.t("action.saving", "Saving…")
+                  : strings.t("word.add", "Add word")
+                fontSize: Style.font.bodySmall
+                selected: true
+                bordered: true
+                foreground: panel.foreground
+                fontFamily: panel.fontFamily
+                enabled: !fv.writing && !panel.atLimit
+                onClicked: catcher.submitWord()
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                visible: panel.atLimit
+                text: strings.t("words.limit", "The list is full (256 words). Delete one to add another.")
+                color: panel.dim
+                font.family: panel.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              width: parent.width
+              text: strings.t("words.hint", "Changes take effect from the next dictation. FluidVoice normalizes aliases (lower case, sorted, duplicates removed), so the list shows the read-back, not the input.")
+              color: panel.dim
+              font.family: panel.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
+            }
+          }
+
+          // -- replacements (read-only) -----------------------------------
+          Column {
+            visible: panel.tab === "rules"
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+              textFormat: Text.PlainText
+              width: parent.width
+              text: strings.t("rules.readOnly", "Replacements are read-only in this version: FluidVoice can only rewrite the whole list, which is one confirmation too many for now.")
+              color: panel.dim
+              font.family: panel.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              visible: panel.filteredRules.length === 0
+              width: parent.width
+              text: fv.rules.length === 0
+                ? strings.t("rules.empty", "No replacements yet.")
+                : strings.t("rules.noMatch", "No replacement matches the search.")
+              color: panel.dim
+              font.family: panel.fontFamily
+              font.pixelSize: Style.font.body
+              horizontalAlignment: Text.AlignHCenter
+            }
+
+            Column {
+              id: ruleColumn
+              width: parent.width
+              spacing: Style.space(6)
+
+              Repeater {
+                model: panel.filteredRules
+
+                delegate: RowLayout {
+                  id: ruleRow
+                  required property var modelData
+                  required property int index
+
+                  width: ruleColumn.width
+                  spacing: Style.space(8)
+
+                  Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: Model.aliasText(ruleRow.modelData.triggers)
+                    color: panel.foreground
+                    font.family: panel.fontFamily
+                    font.pixelSize: Style.font.body
+                    elide: Text.ElideRight
+                  }
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: "→"
+                    color: panel.dim
+                    font.family: panel.fontFamily
+                    font.pixelSize: Style.font.body
+                  }
+
+                  Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: Model.plain(ruleRow.modelData.replacement)
+                    color: panel.foreground
+                    font.family: panel.fontFamily
+                    font.pixelSize: Style.font.body
+                    elide: Text.ElideRight
+                  }
+
+                  Text {
+                    textFormat: Text.PlainText
+                    visible: ruleRow.modelData.caseSensitive === true
+                    text: strings.t("rules.caseSensitive", "case")
+                    color: panel.dim
+                    font.family: panel.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                }
+              }
+            }
+          }
+
+          // -- footer -----------------------------------------------------
+          Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            text: fv.busy
+              ? strings.t("footer.busy", "Talking to FluidVoice…")
+              : strings.t("footer.endpoint", "Endpoint") + ": " + Model.plain(fv.endpoint)
+            color: panel.dim
+            font.family: panel.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            elide: Text.ElideMiddle
+          }
+        }
+      }
+
+      // Deleting a word rewrites the whole list, so it asks first.
+      ConfirmDialog {
+        id: deleteConfirm
+        anchors.fill: parent
+        z: 10
+        opened: panel.deleteTarget !== ""
+        message: strings.t("delete.confirm", "Delete this word from FluidVoice's dictionary?\n\n%1").arg(Model.plain(panel.deleteTarget))
+        confirmText: strings.t("action.delete", "Delete")
+        cancelText: strings.t("action.cancel", "Cancel")
+        foreground: panel.foreground
+        fontFamily: panel.fontFamily
+        onConfirmed: {
+          var text = panel.deleteTarget
+          panel.deleteTarget = ""
+          if (text !== "") fv.deleteWord(text)
+        }
+        onCanceled: panel.deleteTarget = ""
+      }
+    }
+  }
+
+}

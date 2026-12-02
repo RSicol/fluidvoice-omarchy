@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="FluidVoice dictionary">
+  <title>FluidVoice dictionary glyph</title>
+  <desc>A rounded-square badge with the letter F. Drawn for this plugin; not FluidVoice's app icon.</desc>
+  <g fill="currentColor">
+    <!-- badge outline: outer square minus inner square (even-odd) -->
+    <path fill-rule="evenodd" d="M2 2 H22 V22 H2 Z M5 5 V19 H19 V5 Z"/>
+    <!-- the F -->
+    <path d="M9 7 H18 V10 H12 V12 H17 V15 H12 V18 H9 Z"/>
+  </g>
+</svg>

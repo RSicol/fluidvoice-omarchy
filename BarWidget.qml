@@ -1,0 +1,103 @@
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "Model.js" as Model
+
+// Bar half of the plugin: the F glyph in the bar and the panel it hosts.
+// A thin shell, like the first-party panels: the popup is FluidVoicePanel.qml, the state
+// machine is Service.qml, and the network calls live in bin/fvctl.py.
+BarWidget {
+  id: root
+  moduleName: "io.github.rsicol.fluidvoice"
+
+  // Third-party plugins have no OMARCHY_PATH-style root, so resolve our own
+  // directory from this file's URL.
+  readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")).replace(/\/$/, "")
+
+  // The bar looks for open/close/opened on a bar-widget root, so all three are
+  // mirrored off the panel, exactly as the first-party panels do it.
+  readonly property var panel: panelLoader.item
+  readonly property bool opened: panelLoader.item ? panelLoader.item.open === true : false
+  readonly property var service: panelLoader.item ? panelLoader.item.service : null
+  readonly property bool connected: service ? service.reachable === true : false
+  readonly property string detail: service ? Model.plain(service.errorDetail) : ""
+  readonly property string version: service ? Model.plain(service.version) : ""
+
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  // Connected reads at full strength; an unreachable Mac dims the same glyph,
+  // the way Omarchy's own Tailscale and Dropbox icons do, and the tooltip says
+  // why. Nothing in this string is trusted markup: it is neutralized first.
+  readonly property color iconColor: root.connected ? root.barForeground : Qt.darker(root.barForeground, 1.7)
+  readonly property string tooltip: {
+    var name = Model.plain(strings.t("bar.tooltip", "FluidVoice dictionary"))
+    if (!service) return name
+    if (root.connected) return name + " - " + Model.plain(strings.t("bar.connected", "connected")) + (root.version === "" ? "" : " " + root.version)
+    if (service.hasError) return name + " - " + Model.plain(strings.t("bar.unreachable", "unreachable")) + (root.detail === "" ? "" : ": " + root.detail)
+    return name
+  }
+
+  function refresh() {
+    if (panelLoader.item && panelLoader.item.refresh) panelLoader.item.refresh()
+  }
+
+  function togglePanel() {
+    if (panelLoader.item && panelLoader.item.toggle) panelLoader.item.toggle()
+  }
+
+  function open() {
+    if (panelLoader.item && panelLoader.item.open) panelLoader.item.open()
+  }
+
+  function close() {
+    if (panelLoader.item && panelLoader.item.close) panelLoader.item.close()
+  }
+
+  visible: true
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  // The glyph stays a fixed shape; its color carries the state. Drawing our own
+  // shape (FvGlyph) avoids shipping or reusing FluidVoice's app artwork.
+  readonly property color barForeground: bar ? bar.foreground : Commons.Color.foreground
+
+  BarIconButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    tooltipText: root.tooltip
+
+    iconComponent: Component {
+      FvGlyph {
+        size: button.canvasSize
+        color: root.iconColor
+        opacity: root.connected ? 1.0 : 0.75
+      }
+    }
+
+    onPressed: function(buttonCode) {
+      if (buttonCode === Qt.MiddleButton) root.refresh()
+      else root.togglePanel()
+    }
+  }
+
+  Loader {
+    id: panelLoader
+    active: true
+    visible: false
+    // Built here rather than from a URL so the panel's required anchorItem and
+    // its live bindings exist the moment it is created: the panel has no icon
+    // of its own to anchor to, so it gets this widget's button.
+    sourceComponent: Component {
+      FluidVoicePanel {
+        anchorItem: button
+        bar: root.bar
+        settings: root.settings
+        hostWidget: root
+        pluginDir: root.pluginDir
+      }
+    }
+  }
+}

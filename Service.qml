@@ -44,23 +44,16 @@ Item {
 
   property bool refreshing: false
   property bool writing: false
-  // Set by the panel while a row is open in the editor: a background re-read
-  // would replace the list under the fields and lose what is typed in them.
+  // True while a row is open in the editor. The periodic re-read pauses then so
+  // the timer does not rebuild the rows under the form; a manual refresh, a
+  // write's read-back and the settle re-read after a write still run.
   property bool editing: false
   property int writeSeq: 0
   property var _writeQueue: []
   property string _writeKind: ""
   property bool _refreshAfterWrite: false
-  property bool _replyWhileEditing: false
 
-  // A reply that arrived while the editor was open is applied once it closes,
-  // so the list is never older than the last read for longer than that.
-  onEditingChanged: {
-    if (!editing && _replyWhileEditing) {
-      _replyWhileEditing = false
-      refreshWords()
-    }
-  }
+  readonly property bool polling: panelOpen && !editing && helperPath !== ""
 
   readonly property bool busy: statusProcess.running || wordsProcess.running
     || rulesProcess.running || writeProcess.running || _writeQueue.length > 0
@@ -114,7 +107,6 @@ Item {
   }
 
   function refreshWords() {
-    if (editing) return
     if (wordsProcess.running) {
       _refreshAfterWrite = true
       return
@@ -171,8 +163,7 @@ Item {
         rules = Model.ruleList(payload)
         rulesLoaded = true
       } else if (kind !== "status") {
-        if (editing) _replyWhileEditing = true
-        else words = Model.wordList(payload)
+        words = Model.wordList(payload)
       }
     }
     notice = payload.warning !== undefined && payload.warning !== null ? String(payload.warning) : ""
@@ -253,10 +244,11 @@ Item {
 
   Timer {
     id: refreshTimer
-    // Polls only while the panel is open, so a closed panel costs nothing.
+    // Polls only while the panel is open and nothing is being edited, so a
+    // closed panel costs nothing and an open editor is not rebuilt underneath.
     interval: root.refreshIntervalSec * 1000
     repeat: true
-    running: root.panelOpen && !root.editing && root.helperPath !== ""
+    running: root.polling
     onTriggered: root.refreshWords()
   }
 

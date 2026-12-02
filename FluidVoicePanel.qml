@@ -26,6 +26,11 @@ KeyboardPanel {
   property string tab: "words"
   property string query: ""
   property string editingText: ""
+  // The edit form's own state. It lives here rather than in the row delegate so
+  // a read-back that rebuilds the rows cannot change what is being typed.
+  property string draftWord: ""
+  property string draftWeight: ""
+  property string draftAliases: ""
   property string deleteTarget: ""
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -52,13 +57,13 @@ KeyboardPanel {
   }
 
   onOpenChanged: {
-    if (open) {
-      query = ""
+    if (!open) {
       editingText = ""
       deleteTarget = ""
     }
     fv.setOpen(open)
     if (open) {
+      query = ""
       if (tab === "rules") fv.refreshRules()
       Qt.callLater(function() {
         if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
@@ -76,18 +81,26 @@ KeyboardPanel {
     deleteTarget = String(text || "")
   }
 
+  function beginEdit(row) {
+    if (!row) return
+    editingText = String(row.text || "")
+    draftWord = Model.plain(row.text)
+    draftWeight = Model.weightText(row.weight)
+    draftAliases = Model.aliasText(row.aliases)
+  }
+
   function cancelEdit() {
     editingText = ""
   }
 
-  function saveEdit(text, weight, aliases) {
-    var checked = Model.validateWord(text, fv.words, editingText)
+  function saveEdit() {
+    var checked = Model.validateWord(draftWord, fv.words, editingText)
     if (!checked.ok) {
       fv.setFailure("usage", checked.reason)
       return false
     }
     var current = editingText
-    if (!fv.updateWord(current, checked.value, weight, aliases)) return false
+    if (!fv.updateWord(current, checked.value, draftWeight, draftAliases)) return false
     editingText = ""
     return true
   }
@@ -336,7 +349,7 @@ KeyboardPanel {
                       foreground: panel.foreground
                       fontFamily: panel.fontFamily
                       enabled: !wordRow.isEditing
-                      onClicked: panel.editingText = wordRow.modelData.text
+                      onClicked: panel.beginEdit(wordRow.modelData)
                     }
 
                     Button {
@@ -373,11 +386,12 @@ KeyboardPanel {
                     TextField {
                       id: editField
                       Layout.fillWidth: true
-                      text: Model.plain(wordRow.modelData.text)
+                      text: panel.draftWord
+                      onTextChanged: panel.draftWord = text
                       foreground: panel.foreground
                       placeholderText: strings.t("field.word", "Word")
-                      Keys.onReturnPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
-                      Keys.onEnterPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                      Keys.onReturnPressed: panel.saveEdit()
+                      Keys.onEnterPressed: panel.saveEdit()
                       Keys.onEscapePressed: panel.cancelEdit()
                     }
 
@@ -386,24 +400,24 @@ KeyboardPanel {
                       spacing: Style.space(6)
 
                       TextField {
-                        id: editWeightField
                         Layout.preferredWidth: Style.space(90)
-                        text: Model.weightText(wordRow.modelData.weight)
+                        text: panel.draftWeight
+                        onTextChanged: panel.draftWeight = text
                         foreground: panel.foreground
                         placeholderText: strings.t("field.weight", "Weight")
-                        Keys.onReturnPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
-                        Keys.onEnterPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                        Keys.onReturnPressed: panel.saveEdit()
+                        Keys.onEnterPressed: panel.saveEdit()
                         Keys.onEscapePressed: panel.cancelEdit()
                       }
 
                       TextField {
-                        id: editAliasField
                         Layout.fillWidth: true
-                        text: Model.aliasText(wordRow.modelData.aliases)
+                        text: panel.draftAliases
+                        onTextChanged: panel.draftAliases = text
                         foreground: panel.foreground
                         placeholderText: strings.t("field.aliases", "Aliases, comma separated")
-                        Keys.onReturnPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
-                        Keys.onEnterPressed: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                        Keys.onReturnPressed: panel.saveEdit()
+                        Keys.onEnterPressed: panel.saveEdit()
                         Keys.onEscapePressed: panel.cancelEdit()
                       }
                     }
@@ -418,7 +432,7 @@ KeyboardPanel {
                         selected: true
                         foreground: panel.foreground
                         fontFamily: panel.fontFamily
-                        onClicked: panel.saveEdit(editField.text, editWeightField.text, editAliasField.text)
+                        onClicked: panel.saveEdit()
                       }
 
                       Button {

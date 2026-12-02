@@ -5,8 +5,9 @@ import qs.Commons as Commons
 // Drives the real BarWidget.qml, FluidVoicePanel.qml and Service.qml offscreen against
 // tools/fake-fluidvoice.py, which tests/qml_logic.py starts and points at with
 // FLUIDVOICE_TEST_ENDPOINT. It checks the parts that fail silently: the glyph,
-// the read-back after a write, the confirmation before a delete, and the
-// read-only replacements tab.
+// the read-back after a write, the confirmation before a delete, the read-only
+// replacements tab, and that an open edit form keeps what was typed while the
+// read-backs of a delete, an add and a manual refresh still land.
 //
 // Each step waits for the helper process the step before it started to finish
 // and for its read-back to show up, instead of advancing on a fixed tick: a
@@ -22,6 +23,7 @@ ShellRoot {
 
     property int failures: 0
     property int step: 0
+    property var rowsBefore: null
     property string endpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT") || ""
 
     function check(name, got, want) {
@@ -98,10 +100,21 @@ ShellRoot {
       return null
     }
 
+    // Whether every item above this one is shown, so the field found is the one
+    // in the open edit form and not a hidden row's copy of the same state.
+    function shown(item) {
+      var node = item
+      while (node !== null && node !== undefined) {
+        if (node.visible === false) return false
+        node = node.parent
+      }
+      return true
+    }
+
     function editFieldFor(text) {
       return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
         return item.text !== undefined && item.placeholderText !== undefined
-          && String(item.text).indexOf(text) === 0
+          && String(item.text).indexOf(text) === 0 && harness.shown(item)
       })
     }
 
@@ -177,8 +190,11 @@ ShellRoot {
         // Editing goes through the panel, which validates before writing.
         if (!harness.settled()) return
         var panel = widget.panel
-        panel.editingText = "Kubergruen"
-        checkTrue("the panel accepts the edit", panel.saveEdit("Kubergruen klein", "1.9", ""))
+        panel.beginEdit(harness.wordByText("Kubergruen"))
+        panel.draftWord = "Kubergruen klein"
+        panel.draftWeight = "1.9"
+        panel.draftAliases = ""
+        checkTrue("the panel accepts the edit", panel.saveEdit())
         step = 5
         return
       }
@@ -237,7 +253,7 @@ ShellRoot {
         check("the local validation rejects a duplicate", widget.panel.addWord("Zahnradpumpe", "", "") === false, true)
         var panel = widget.panel
         panel.tab = "words"
-        panel.ensureContent()
+        panel.show()
         step = 11
         return
       }
@@ -245,59 +261,99 @@ ShellRoot {
       if (step === 11) {
         if (!harness.settled() || widget.panel.loadedContent === null) return
         var panel = widget.panel
-        panel.editingText = "Zahnradpumpe"
+        var service = widget.service
+        checkTrue("the panel polls while nothing is being edited", service.polling === true)
+        panel.beginEdit(harness.wordByText("Zahnradpumpe"))
+        check("the edit form opens on that row", panel.editingText, "Zahnradpumpe")
+        check("the form starts from the read-back word", panel.draftWord, "Zahnradpumpe")
+        check("the form starts from the read-back weight", panel.draftWeight, "1")
         var field = harness.editFieldFor("Zahnradpumpe")
-        checkTrue("the row opened its edit form", field !== null)
+        checkTrue("the row opened its edit field", field !== null)
         if (field !== null) field.text = "Zahnradpumpe zwei"
-        var rowsBefore = panel.filteredWords
-        // The same call the periodic timer makes while the panel is open.
-        widget.service.refreshWords()
-        checkTrue("a re-read while a word is being edited spawns nothing", widget.service.refreshing === false)
-        checkTrue("a re-read while a word is being edited keeps the rows", panel.filteredWords === rowsBefore)
-        check("the row stays open in edit mode", panel.editingText, "Zahnradpumpe")
-        checkTrue("the typed text survives the re-read", field !== null && field.text === "Zahnradpumpe zwei")
-        checkTrue("the edit field is the same one, so it keeps the focus", harness.editFieldFor("Zahnradpumpe") === field)
+        check("typing reaches the panel's edit state", panel.draftWord, "Zahnradpumpe zwei")
+        checkTrue("the periodic re-read pauses while a row is being edited", service.polling === false)
         step = 12
         return
       }
 
       if (step === 12) {
+        // A user write while the form is open: the read-back must still land.
         var panel = widget.panel
-        panel.cancelEdit()
-        widget.service.refreshWords()
-        checkTrue("a re-read reads the list once the edit is closed", widget.service.refreshing === true)
+        panel.askDelete("Ritzelwelle")
+        check("delete asks before writing", panel.deleteTarget, "Ritzelwelle")
+        panel.deleteTarget = ""
+        checkTrue("the confirmed delete was sent", widget.service.deleteWord("Ritzelwelle"))
         step = 13
         return
       }
 
       if (step === 13) {
-        if (!harness.settled()) return
-        checkTrue("the re-read after the edit succeeded", widget.service.hasError === false)
-        // A closed port must be reported as a connection failure, not hidden
-        // behind a parse error and not retried.
-        widget.settings = ({ baseUrl: "http://127.0.0.1:1", apiPort: 47733 })
-        if (widget.panel) widget.panel.settings = widget.settings
-        widget.service.refreshStatus()
+        if (!harness.settled() || harness.wordByText("Ritzelwelle") !== null) return
+        check("the deleted word is gone from the list the panel shows", harness.wordsText(), "Kubergruen klein,Zahnradpumpe")
+        check("the form stayed open", widget.panel.editingText, "Zahnradpumpe")
+        var field = harness.editFieldFor("Zahnradpumpe")
+        check("the typed text survives the delete's read-back", widget.panel.draftWord, "Zahnradpumpe zwei")
+        checkTrue("the rebuilt field shows the typed text", field !== null && String(field.text) === "Zahnradpumpe zwei")
         step = 14
         return
       }
 
       if (step === 14) {
-        if (!harness.settled() || widget.service.hasError !== true) return
-        checkTrue("an unreachable endpoint is reported", widget.service.hasError === true)
-        check("the failure is a connection failure", widget.service.errorKind, "connection")
-        checkTrue("the service does not claim the Mac is reachable", widget.service.reachable === false)
-        checkTrue("the failure names the endpoint that refused", String(widget.service.errorDetail).length > 0)
+        checkTrue("a word can be added while the form is open", widget.panel.addWord("Neuewelle", "", ""))
         step = 15
         return
       }
 
       if (step === 15) {
+        if (!harness.settled() || harness.wordByText("Neuewelle") === null) return
+        check("the added word is in the list the panel shows", harness.wordsText(), "Kubergruen klein,Zahnradpumpe,Neuewelle")
+        check("the form stayed open after the add", widget.panel.editingText, "Zahnradpumpe")
+        check("the typed text survives the add's read-back", widget.panel.draftWord, "Zahnradpumpe zwei")
+        harness.rowsBefore = widget.panel.filteredWords
+        widget.panel.refresh()
+        checkTrue("a manual refresh reads the list while the form is open", widget.service.refreshing === true)
+        step = 16
+        return
+      }
+
+      if (step === 16) {
+        if (!harness.settled()) return
+        checkTrue("the manual refresh takes effect while the form is open", widget.panel.filteredWords !== harness.rowsBefore)
+        check("the typed text survives the manual refresh", widget.panel.draftWord, "Zahnradpumpe zwei")
+        widget.panel.cancelEdit()
+        checkTrue("the periodic re-read resumes once the edit is closed", widget.service.polling === true)
+        step = 17
+        return
+      }
+
+      if (step === 17) {
+        if (!harness.settled()) return
+        checkTrue("the panel is error-free before the endpoint changes", widget.service.hasError === false)
+        // A closed port must be reported as a connection failure, not hidden
+        // behind a parse error and not retried.
+        widget.settings = ({ baseUrl: "http://127.0.0.1:1", apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
+        step = 18
+        return
+      }
+
+      if (step === 18) {
+        if (!harness.settled() || widget.service.hasError !== true) return
+        checkTrue("an unreachable endpoint is reported", widget.service.hasError === true)
+        check("the failure is a connection failure", widget.service.errorKind, "connection")
+        checkTrue("the service does not claim the Mac is reachable", widget.service.reachable === false)
+        checkTrue("the failure names the endpoint that refused", String(widget.service.errorDetail).length > 0)
+        step = 19
+        return
+      }
+
+      if (step === 19) {
         if (!harness.settled()) return
         check("the same failure is still shown, not retried away", widget.service.errorKind, "connection")
         checkTrue("nothing is being retried in the background", widget.service.busy === false)
         harness.tally()
-        step = 16
+        step = 20
         return
       }
     }

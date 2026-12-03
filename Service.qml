@@ -50,15 +50,19 @@ Item {
   readonly property bool hasError: errorKind !== ""
 
   // A read is in flight from the moment it is asked for until its reply lands;
-  // a write is in flight while its process runs or its queue is not empty.
+  // a write is in flight from the moment it is submitted until its reply has
+  // been applied - its process can already report not running while onExited
+  // still has to publish the message, and a queued write is in flight before it
+  // starts. busy/writing must not report a settled queue before that message.
   readonly property bool refreshing: wordsProcess.running || _wordsRequested
-  readonly property bool writing: writeProcess.running || _writeQueue.length > 0
+  readonly property bool writing: writeProcess.running || _writeInFlight || _writeQueue.length > 0
   // True while an edit form is actually on screen (set by the panel). The
   // periodic re-read pauses then so the timer does not rebuild the rows under
   // the form; a manual refresh, a write's read-back and the settle re-read
   // after a write still run.
   property bool editing: false
   property var _writeQueue: []
+  property bool _writeInFlight: false
   property string _writeKind: ""
   property string _writeCommand: ""
   property bool _refreshAfterWrite: false
@@ -274,6 +278,7 @@ Item {
     if (kind !== "write") return
     var command = _writeCommand
     _writeKind = ""
+    _writeInFlight = false
     writeFinished(command, false)
     Qt.callLater(pumpWrites)
   }
@@ -294,6 +299,7 @@ Item {
     _writeQueue = _writeQueue.slice(1)
     _writeKind = next.kind
     _writeCommand = next.args.length >= 2 ? String(next.args[0]) + " " + String(next.args[1]) : ""
+    _writeInFlight = true
     writeProcess.command = helperCommand(next.args)
     writeProcess.running = true
   }
@@ -436,6 +442,9 @@ Item {
       root._writeKind = ""
       if (ok && root._writeQueue.length === 0) settleTimer.restart()
       root.writeFinished(root._writeCommand, ok)
+      // Only now is the reply's message in place, so only now may the queue read
+      // as settled.
+      root._writeInFlight = false
       Qt.callLater(root.pumpWrites)
     }
   }

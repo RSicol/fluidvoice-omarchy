@@ -62,9 +62,9 @@ Item {
   property string _writeKind: ""
   property string _writeCommand: ""
   property bool _refreshAfterWrite: false
-  // A write's own failure or warning stays on screen until the user acts again;
-  // a plain read must not erase what the helper said about the write.
-  property bool _messageSticky: false
+  // Which channel the visible message belongs to: a reply clears only what its
+  // own channel put there, so a health probe cannot erase a failed word read.
+  property string _messageOwner: ""
 
   signal writeFinished(string command, bool ok)
 
@@ -96,8 +96,8 @@ Item {
   // forwarding a different local port still passes the app's allowlist.
   function helperCommand(args) {
     return [pythonBin, helperPath,
-            "--endpoint", endpoint,
-            "--host-header", "127.0.0.1:" + apiPort].concat(args)
+            "--endpoint=" + endpoint,
+            "--host-header=" + "127.0.0.1:" + apiPort].concat(args)
   }
 
   function setOpen(open) {
@@ -148,53 +148,62 @@ Item {
     return ""
   }
 
-  function setConnected() {
+  // A successful reply: the transport answered, and the message goes away only
+  // when the same channel put it there. `owner` is "status", "words", "write"
+  // or "" for a plain validation message.
+  function setConnected(owner, warning) {
     transport = "connected"
     transportDetail = ""
-    if (_messageSticky && transportFor(errorKind) === "") return
-    _messageSticky = false
+    if (_messageOwner !== "" && _messageOwner !== owner) return
+    var text = warning !== undefined && warning !== null ? String(warning) : ""
+    _messageOwner = text !== "" ? String(owner) : ""
     errorKind = ""
     errorDetail = ""
-    notice = ""
+    notice = text
   }
 
-  // The transient message of the last call or validation, with no statement
-  // about the transport.
+  // The transient message of a validation, with no statement about the
+  // transport. Any successful reply may clear it.
   function setMessage(kind, detail) {
-    _messageSticky = false
+    _messageOwner = ""
     notice = ""
     errorKind = String(kind || "unknown")
     errorDetail = String(detail || "")
   }
 
   // A failure of the call itself: it also says something about the way to
-  // FluidVoice when the kind is a transport or configuration one.
-  function setFailure(kind, detail) {
+  // FluidVoice when the kind is a transport or configuration one, and it
+  // belongs to the channel that made the call.
+  function setFailure(kind, detail, owner) {
     var name = String(kind || "unknown")
     var state = transportFor(name)
     if (state !== "") {
       transport = state
       transportDetail = String(detail || "")
     }
-    setMessage(name, detail)
+    _messageOwner = String(owner || "")
+    notice = ""
+    errorKind = name
+    errorDetail = String(detail || "")
   }
 
   function clearMessages() {
-    _messageSticky = false
+    _messageOwner = ""
     errorKind = ""
     errorDetail = ""
     notice = ""
   }
 
-  // Apply one helper reply. `kind` says which list the reply carries.
-  function applyReply(kind, payload) {
+  // Apply one helper reply. `kind` says which list the reply carries, `owner`
+  // which channel made the call.
+  function applyReply(kind, payload, owner) {
     if (!payload || payload.ok !== true) {
       if (kind === "rules") {
         rulesFailed = true
         rulesError = String(payload && payload.error !== undefined && payload.error !== null ? payload.error : "")
         return false
       }
-      setFailure(payload && payload.kind, payload && payload.error)
+      setFailure(payload && payload.kind, payload && payload.error, owner)
       return false
     }
     if (kind === "rules") {
@@ -203,7 +212,7 @@ Item {
       rules = Model.ruleList(payload)
       return true
     }
-    setConnected()
+    setConnected(owner, payload.warning !== undefined && payload.warning !== null ? String(payload.warning) : "")
     if (kind === "status" && payload.version !== undefined && payload.version !== null) {
       version = String(payload.version)
     }
@@ -211,14 +220,13 @@ Item {
     if (payload.items !== undefined && payload.items !== null) {
       if (kind !== "status") words = Model.wordList(payload)
     }
-    if (!_messageSticky) notice = payload.warning !== undefined && payload.warning !== null ? String(payload.warning) : ""
     return true
   }
 
   // One reply from the helper. When no readable JSON line came back, the helper
   // itself failed - a missing script, a traceback, a crash - and that is a local
   // failure, not FluidVoice answering badly and not the Mac being gone.
-  function applyProcessReply(kind, out, err) {
+  function applyProcessReply(kind, out, err, owner) {
     var raw = String(out.text === undefined || out.text === null ? "" : out.text)
     var payload = Model.parseReply(raw)
     if (payload.parsed === false) {
@@ -229,10 +237,10 @@ Item {
         rulesError = String(detail)
         return false
       }
-      setFailure("helper", detail)
+      setFailure("helper", detail, owner)
       return false
     }
-    return applyReply(kind, payload)
+    return applyReply(kind, payload, owner)
   }
 
   // Quickshell reports a process it could not execute through runningChanged()
@@ -245,9 +253,8 @@ Item {
       rulesError = detail
       return
     }
-    setFailure("helper", detail)
+    setFailure("helper", detail, kind)
     if (kind !== "write") return
-    _messageSticky = true
     var command = _writeCommand
     _writeKind = ""
     writeFinished(command, false)
@@ -280,10 +287,10 @@ Item {
       setMessage("usage", weight.reason)
       return false
     }
-    var args = ["words", "add", "--text", text]
-    if (weight.value !== null) args = args.concat(["--weight", String(weight.value)])
+    var args = ["words", "add", "--text=" + String(text)]
+    if (weight.value !== null) args = args.concat(["--weight=" + String(weight.value)])
     var aliases = Model.splitAliases(aliasLine)
-    for (var i = 0; i < aliases.length; i++) args = args.concat(["--alias", aliases[i]])
+    for (var i = 0; i < aliases.length; i++) args = args.concat(["--alias=" + aliases[i]])
     clearMessages()
     enqueue("words", args)
     return true
@@ -295,11 +302,11 @@ Item {
       setMessage("usage", weight.reason)
       return false
     }
-    var args = ["words", "update", "--text", text]
-    if (String(newText) !== String(text)) args = args.concat(["--new-text", newText])
-    if (weight.value !== null) args = args.concat(["--weight", String(weight.value)])
+    var args = ["words", "update", "--text=" + String(text)]
+    if (String(newText) !== String(text)) args = args.concat(["--new-text=" + String(newText)])
+    if (weight.value !== null) args = args.concat(["--weight=" + String(weight.value)])
     var aliases = Model.splitAliases(aliasLine)
-    for (var i = 0; i < aliases.length; i++) args = args.concat(["--alias", aliases[i]])
+    for (var i = 0; i < aliases.length; i++) args = args.concat(["--alias=" + aliases[i]])
     // Sending no alias and no clear flag would keep the old aliases, so an
     // emptied alias field means "no aliases" and says so explicitly.
     if (aliases.length === 0) args = args.concat(["--clear-aliases"])
@@ -310,7 +317,7 @@ Item {
 
   function deleteWord(text) {
     clearMessages()
-    enqueue("words", ["words", "delete", "--text", text, "--confirm"])
+    enqueue("words", ["words", "delete", "--text=" + String(text), "--confirm"])
     return true
   }
 
@@ -347,7 +354,7 @@ Item {
       root.processDidNotStart("status")
     }
     onExited: function(exitCode) {
-      root.applyProcessReply("status", statusOut, statusErr)
+      root.applyProcessReply("status", statusOut, statusErr, "status")
     }
   }
 
@@ -365,7 +372,7 @@ Item {
       root.processDidNotStart("words")
     }
     onExited: function(exitCode) {
-      root.applyProcessReply("words", wordsOut, wordsErr)
+      root.applyProcessReply("words", wordsOut, wordsErr, "words")
       if (root._refreshAfterWrite) {
         root._refreshAfterWrite = false
         root.refreshWords()
@@ -387,7 +394,7 @@ Item {
       root.processDidNotStart("rules")
     }
     onExited: function(exitCode) {
-      root.applyProcessReply("rules", rulesOut, rulesErr)
+      root.applyProcessReply("rules", rulesOut, rulesErr, "rules")
     }
   }
 
@@ -406,8 +413,7 @@ Item {
     }
     onExited: function(exitCode) {
       var kind = root._writeKind
-      var ok = root.applyProcessReply(kind, writeOut, writeErr)
-      root._messageSticky = root.hasError || root.notice !== ""
+      var ok = root.applyProcessReply(kind, writeOut, writeErr, "write")
       root._writeKind = ""
       if (ok && root._writeQueue.length === 0) settleTimer.restart()
       root.writeFinished(root._writeCommand, ok)

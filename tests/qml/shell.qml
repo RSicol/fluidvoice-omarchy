@@ -693,15 +693,27 @@ ShellRoot {
         check("the replacements read succeeded here", widget.service.rules.length, 2)
         checkTrue("a good rules read does not clear the words error", widget.service.hasError === true)
         check("it does not clear the transport either", widget.service.transport, "http")
-        // A permanently failing local configuration has an answer of its own.
-        widget.settings = ({ baseUrl: "http://100.66.1.2:47733", apiPort: 47733 })
-        if (widget.panel) widget.panel.settings = widget.settings
+        // A health probe must not erase the failed words read either.
         widget.service.refreshStatus()
         step = 40
         return
       }
 
       if (step === 40) {
+        if (!harness.settled()) return
+        check("the health probe answered", widget.service.transport, "connected")
+        checkTrue("the failed words read is still reported", widget.service.hasError === true)
+        check("the failed words read keeps its kind", widget.service.errorKind, "http")
+        checkTrue("the panel still shows the words reason", widget.panel.metaText.indexOf(widget.service.errorDetail) >= 0)
+        // A permanently failing local configuration has an answer of its own.
+        widget.settings = ({ baseUrl: "http://100.66.1.2:47733", apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
+        step = 41
+        return
+      }
+
+      if (step === 41) {
         if (widget.service.busy || widget.service.hasError !== true) return
         check("a refused endpoint is a local failure", widget.service.errorKind, "usage")
         check("the transport reads that as a local fault", widget.service.transport, "local")
@@ -712,8 +724,21 @@ ShellRoot {
         var uncheckedText = strings.t("bar.unchecked", "")
         checkTrue("the tooltip names the local problem", faultText !== "" && widget.tooltip.indexOf(faultText) >= 0)
         checkTrue("the tooltip is not the not-checked placeholder", uncheckedText !== "" && widget.tooltip.indexOf(uncheckedText) < 0)
+        // A value that starts with a dash has to reach the helper unchanged.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        checkTrue("a word starting with a dash is sent", widget.panel.addWord("-Test", "", "-y"))
+        step = 42
+        return
+      }
+
+      if (step === 42) {
+        if (!harness.settled() || harness.wordByText("-Test") === null) return
+        var dashed = harness.wordByText("-Test")
+        check("the dash word arrives unchanged", String(dashed.text), "-Test")
+        check("its dash alias arrives unchanged", String(dashed.aliases), "-y")
         harness.tally()
-        step = 41
+        step = 43
         return
       }
     }

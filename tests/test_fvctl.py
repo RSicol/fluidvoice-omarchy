@@ -279,6 +279,24 @@ class Writes(HelperCase):
         self.assertEqual(code, 0)
         self.assertEqual(payload["count"], 256)
 
+    def test_leading_dash_values_reach_the_api(self):
+        code, payload = self.run_helper("words", "add", "--text=-Test", "--weight=1.2", "--alias=-y")
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["ok"])
+        added = next(item for item in payload["items"] if item["text"] == "-Test")
+        self.assertEqual(added["aliases"], ["-y"])
+
+        code, payload = self.run_helper("words", "update", "--text=-Test", "--new-text=--zwei")
+        self.assertEqual(code, 0)
+        texts = [item["text"] for item in payload["items"]]
+        self.assertIn("--zwei", texts)
+        self.assertNotIn("-Test", texts)
+
+        code, payload = self.run_helper("words", "delete", "--text=--zwei", "--confirm")
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["deleted"], "--zwei")
+        self.assertNotIn("--zwei", [item["text"] for item in self.state.word_list()])
+
     def test_bad_arguments_never_reach_the_api(self):
         before = len(self.state.requests)
         code, payload = self.run_helper("words", "add", "--text", "   ")

@@ -127,6 +127,14 @@ ShellRoot {
       })
     }
 
+    // The visible text field carrying this placeholder, e.g. the edit form's
+    // weight field (the add form's own fields come later in the panel).
+    function formField(placeholder) {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.placeholderText === placeholder && harness.shown(item)
+      })
+    }
+
     // The search box: the first text field of the panel, above the word rows.
     function searchField() {
       return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
@@ -781,11 +789,17 @@ ShellRoot {
       }
 
       if (step === 47) {
-        // Opening the form focuses it; typing elsewhere must keep the caret there.
+        // Opening the form focuses the word field.
         var field = harness.editFieldFor("Feinwelle")
         checkTrue("opening the edit form focuses it", field !== null && field.focus === true)
+        // Typing in the weight field: a read-back must keep the caret there.
+        var weightField = harness.formField(strings.t("field.weight", "Weight"))
+        checkTrue("the form has a visible weight field", weightField !== null)
+        if (weightField !== null) {
+          weightField.forceActiveFocus()
+          weightField.text = "1.5"
+        }
         harness.draftBefore = widget.panel.draftWord
-        harness.searchField().forceActiveFocus()
         widget.service.refreshWords()
         step = 48
         return
@@ -793,11 +807,43 @@ ShellRoot {
 
       if (step === 48) {
         if (!harness.settled()) return
+        var weightField = harness.formField(strings.t("field.weight", "Weight"))
         check("a read-back keeps the draft as it was", widget.panel.draftWord, harness.draftBefore)
+        checkTrue("a read-back keeps the caret in the weight field", weightField !== null && weightField.focus === true)
+        checkTrue("a read-back does not pull the caret into the word field", harness.editFieldFor("Feinwelle").focus !== true)
+        checkTrue("the untouched word name is saved with the typed weight", widget.panel.saveEdit())
+        step = 49
+        return
+      }
+
+      if (step === 49) {
+        if (!harness.settled()) return
+        var fine = harness.wordByText("Feinwelle")
+        check("the saved word keeps its name", fine ? String(fine.text) : "missing", "Feinwelle")
+        check("the typed weight is saved", fine ? String(fine.weight) : "missing", "1.5")
+        widget.panel.beginEdit(fine)
+        step = 50
+        return
+      }
+
+      if (step === 50) {
+        // Typing elsewhere must not be dragged into the form either.
+        var field = harness.editFieldFor("Feinwelle")
+        checkTrue("the form takes the caret when it is opened again", field !== null && field.focus === true)
+        harness.draftBefore = widget.panel.draftWord
+        harness.searchField().forceActiveFocus()
+        widget.service.refreshWords()
+        step = 51
+        return
+      }
+
+      if (step === 51) {
+        if (!harness.settled()) return
+        check("the search read-back keeps the draft as it was", widget.panel.draftWord, harness.draftBefore)
         checkTrue("a read-back keeps the caret in the search box", harness.searchField().focus === true)
         checkTrue("a read-back does not pull the caret into the edit form", harness.editFieldFor("Feinwelle").focus !== true)
         harness.tally()
-        step = 49
+        step = 52
         return
       }
     }

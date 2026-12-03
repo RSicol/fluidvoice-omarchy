@@ -30,9 +30,10 @@ KeyboardPanel {
   property string draftWord: ""
   property string draftWeight: ""
   property string draftAliases: ""
-  // Whether the edit form is where the user is typing: a read-back that rebuilds
-  // the rows must not pull the caret into it when they moved elsewhere.
-  property bool editFocus: false
+  // Which field of the edit form holds the caret - "word", "weight", "aliases"
+  // or "" for anywhere else. A read-back that rebuilds the rows puts it back
+  // there, so typing never jumps to another field.
+  property string editFocusField: ""
   property string deleteTarget: ""
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -100,7 +101,7 @@ KeyboardPanel {
   }
 
   onEditingTextChanged: {
-    if (editingText === "") editFocus = false
+    if (editingText === "") editFocusField = ""
   }
 
   function beginEdit(row) {
@@ -108,7 +109,7 @@ KeyboardPanel {
     draftWord = String(row.text || "")
     draftWeight = Model.weightDraft(row.weight)
     draftAliases = Model.aliasText(row.aliases)
-    editFocus = true
+    editFocusField = "word"
     editingText = String(row.text || "")
   }
 
@@ -178,7 +179,7 @@ KeyboardPanel {
       readonly property bool fieldFocused: titleField.focus || weightField.focus
         || aliasField.focus || searchField.focus
       blocked: panel.formOpen || fieldFocused
-      onFieldFocusedChanged: if (fieldFocused) panel.editFocus = false
+      onFieldFocusedChanged: if (fieldFocused) panel.editFocusField = ""
       onCloseRequested: panel.close()
 
       // The add form keeps what was typed until the reply says the add worked.
@@ -425,13 +426,21 @@ KeyboardPanel {
                     spacing: Style.space(4)
 
                     // The form is filled from the panel's draft, never from the
-                    // row, so it shows what will be saved. The focus comes back
-                    // only when the editor was where the user was typing.
+                    // row, so it shows what will be saved. The caret goes back to
+                    // the field the user was typing in, if that is still the form.
+                    function fieldFor(name) {
+                      if (name === "word") return editField
+                      if (name === "weight") return editWeightField
+                      if (name === "aliases") return editAliasField
+                      return null
+                    }
+
                     function syncEditForm() {
                       editField.text = panel.draftWord
                       editWeightField.text = panel.draftWeight
                       editAliasField.text = panel.draftAliases
-                      if (panel.editFocus) editField.forceActiveFocus()
+                      var target = editColumn.fieldFor(panel.editFocusField)
+                      if (target !== null) target.forceActiveFocus()
                     }
 
                     onVisibleChanged: if (visible) Qt.callLater(function() { editColumn.syncEditForm() })
@@ -441,7 +450,7 @@ KeyboardPanel {
                       id: editField
                       Layout.fillWidth: true
                       onTextChanged: panel.draftWord = text
-                      onFocusChanged: if (focus) panel.editFocus = true
+                      onFocusChanged: if (focus) panel.editFocusField = "word"
                       foreground: panel.foreground
                       placeholderText: strings.t("field.word", "Word")
                       Keys.onReturnPressed: panel.saveEdit()
@@ -457,6 +466,7 @@ KeyboardPanel {
                         id: editWeightField
                         Layout.preferredWidth: Style.space(90)
                         onTextChanged: panel.draftWeight = text
+                        onFocusChanged: if (focus) panel.editFocusField = "weight"
                         foreground: panel.foreground
                         placeholderText: strings.t("field.weight", "Weight")
                         Keys.onReturnPressed: panel.saveEdit()
@@ -468,6 +478,7 @@ KeyboardPanel {
                         id: editAliasField
                         Layout.fillWidth: true
                         onTextChanged: panel.draftAliases = text
+                        onFocusChanged: if (focus) panel.editFocusField = "aliases"
                         foreground: panel.foreground
                         placeholderText: strings.t("field.aliases", "Aliases, comma separated")
                         Keys.onReturnPressed: panel.saveEdit()

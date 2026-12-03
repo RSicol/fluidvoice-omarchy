@@ -30,7 +30,6 @@ Item {
   property var words: []
   property int wordLimit: Model.WORD_LIMIT
   property var rules: []
-  property bool rulesLoaded: false
 
   // Failure and progress reporting. errorKind is a stable token the panel
   // translates; errorDetail is the helper's own sentence, kept verbatim so a
@@ -44,9 +43,10 @@ Item {
 
   property bool refreshing: false
   property bool writing: false
-  // True while a row is open in the editor. The periodic re-read pauses then so
-  // the timer does not rebuild the rows under the form; a manual refresh, a
-  // write's read-back and the settle re-read after a write still run.
+  // True while an edit form is actually on screen (set by the panel). The
+  // periodic re-read pauses then so the timer does not rebuild the rows under
+  // the form; a manual refresh, a write's read-back and the settle re-read
+  // after a write still run.
   property bool editing: false
   property int writeSeq: 0
   property var _writeQueue: []
@@ -161,7 +161,6 @@ Item {
     if (payload.items !== undefined && payload.items !== null) {
       if (kind === "rules") {
         rules = Model.ruleList(payload)
-        rulesLoaded = true
       } else if (kind !== "status") {
         words = Model.wordList(payload)
       }

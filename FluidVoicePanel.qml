@@ -42,6 +42,16 @@ KeyboardPanel {
 
   readonly property var filteredWords: Model.filterWords(fv.words, query)
   readonly property var filteredRules: Model.filterRules(fv.rules, query)
+  // The form is only usable while its row is on screen; the key catcher and the
+  // periodic re-read follow this, not a draft parked on another tab or behind a
+  // search that filters the row out.
+  readonly property bool formOpen: {
+    if (tab !== "words" || editingText === "") return false
+    for (var i = 0; i < filteredWords.length; i++) {
+      if (String(filteredWords[i].text || "") === editingText) return true
+    }
+    return false
+  }
   readonly property string counter: Model.counterText(fv.words.length, fv.wordLimit)
   readonly property bool atLimit: Model.limitReached(fv.words.length, fv.wordLimit)
 
@@ -54,6 +64,7 @@ KeyboardPanel {
 
   function refresh() {
     fv.refresh()
+    if (tab === "rules") fv.refreshRules()
   }
 
   onOpenChanged: {
@@ -71,10 +82,8 @@ KeyboardPanel {
     }
   }
 
-  onEditingTextChanged: fv.editing = editingText !== ""
-
   onTabChanged: {
-    if (tab === "rules" && !fv.rulesLoaded) fv.refreshRules()
+    if (tab === "rules") fv.refreshRules()
   }
 
   function askDelete(text) {
@@ -145,6 +154,7 @@ KeyboardPanel {
     id: fv
     settings: panel.settings
     pluginDir: panel.pluginDir
+    editing: panel.formOpen
   }
 
   content: Component {
@@ -154,7 +164,7 @@ KeyboardPanel {
       implicitHeight: column.implicitHeight
       // Free typing: while a field is focused (or a word is being edited) the
       // key catcher steps aside and the fields get every key, j/k/h/l included.
-      blocked: panel.editingText !== "" || titleField.activeFocus || weightField.activeFocus
+      blocked: panel.formOpen || titleField.activeFocus || weightField.activeFocus
         || aliasField.activeFocus || searchField.activeFocus
       onCloseRequested: panel.close()
 

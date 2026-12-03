@@ -29,9 +29,12 @@ survive, see below), so they are deliberately read-only for now.
 ## Requirements
 
 1. **FluidVoice on a Mac, with its Local API enabled**: *Settings › Experimental
-   › Fluid Server*. It listens on `127.0.0.1:47733` and, on its own, is
-   **loopback-only** - it refuses any request that does not come from the same
-   machine, whatever the network path says.
+   › Fluid Server*. It binds a wildcard socket on port 47733 (on IPv6, so a
+   TCP connect from a tailnet or LAN peer does succeed), but it answers only
+   loopback peers: a request from any other source address gets no response at
+   all (connection reset), while `127.0.0.1` gets an answer. It is therefore
+   **effectively loopback-only**, and the peer check - not the bind - is what
+   keeps other machines out.
 2. **A loopback endpoint on the machine running Omarchy.** On the same Mac
    nothing else is needed. Across machines, forward the port over SSH so the API
    still sees a loopback peer:
@@ -92,7 +95,7 @@ Settings (also in the plugin's entry in `~/.config/omarchy/shell.json`):
 | `baseUrl` | `http://127.0.0.1:47733` | Where the Local API is reachable from this machine. Must be loopback. |
 | `apiPort` | `47733` | Port FluidVoice itself listens on. Goes into the `Host` header. |
 | `python` | `python3` | Interpreter for `bin/fvctl.py`. |
-| `refreshIntervalSec` | `30` | Periodic re-read while the panel is open; the timer pauses while a row is being edited. A closed panel costs nothing. |
+| `refreshIntervalSec` | `30` | Periodic re-read of the word list while the panel is open; the timer pauses while an edit form is on screen. A closed panel costs nothing. |
 
 ## Remove
 
@@ -106,9 +109,11 @@ Removing the plugin does not touch FluidVoice, its dictionary or the tunnel.
 ## How it talks to FluidVoice
 
 FluidVoice's Local API has no authentication. Its protection is three-layered:
-a loopback bind, a `Host` allowlist (`127.0.0.1:<port>`, `localhost:<port>`,
-`[::1]:<port>`) and a refusal of any request carrying an `Origin` header. The
-plugin respects all three - it is a client, nothing more:
+a loopback **peer** check (the socket itself is bound to a wildcard address, so
+this check, not the bind, is what keeps other machines out), a `Host` allowlist
+(`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`) and a refusal of any
+request carrying an `Origin` header. The plugin respects all three - it is a
+client, nothing more:
 
 - It opens **no listener**, starts no daemon, and speaks only to the configured
   endpoint - a non-loopback endpoint is refused in code, not just discouraged.
@@ -133,7 +138,9 @@ plugin respects all three - it is a client, nothing more:
 
 The tunnel itself is the trust boundary: whoever can use it can reach the API,
 including its private routes. Keep it on a machine and account you trust, and
-keep `baseUrl` pointed at loopback.
+keep `baseUrl` pointed at loopback. The plugin never uses or relies on the API
+being reachable over the network: every call goes to a loopback endpoint, and a
+non-loopback one is refused before a socket opens.
 
 The plugin runs unsandboxed in the Omarchy shell, like every plugin. Its only
 external program is `python3` running `bin/fvctl.py`, which is about 200 lines

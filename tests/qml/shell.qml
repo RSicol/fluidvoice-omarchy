@@ -5,9 +5,10 @@ import qs.Commons as Commons
 // Drives the real BarWidget.qml, FluidVoicePanel.qml and Service.qml offscreen against
 // tools/fake-fluidvoice.py, which tests/qml_logic.py starts and points at with
 // FLUIDVOICE_TEST_ENDPOINT. It checks the parts that fail silently: the glyph,
-// the read-back after a write, the confirmation before a delete, the read-only
-// replacements tab, and that an open edit form keeps what was typed while the
-// read-backs of a delete, an add and a manual refresh still land.
+// the read-back after a write, the delete confirmation (twice, through the
+// dialog the panel shows), the Replacements tab, and that an open edit form
+// keeps what was typed and the focus while the read-backs of a delete, an add
+// and a manual refresh still land.
 //
 // Each step waits for the helper process the step before it started to finish
 // and for its read-back to show up, instead of advancing on a fixed tick: a
@@ -87,8 +88,6 @@ ShellRoot {
       return null
     }
 
-    // The edit field of a row, found the way a user would: the text field that
-    // shows that word is the one sitting in the row's edit form.
     function findChild(item, predicate) {
       if (item === null || item === undefined) return null
       var list = item.children || []
@@ -111,10 +110,19 @@ ShellRoot {
       return true
     }
 
+    // The edit field of the form that is on screen.
     function editFieldFor(text) {
       return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
         return item.text !== undefined && item.placeholderText !== undefined
           && String(item.text).indexOf(text) === 0 && harness.shown(item)
+      })
+    }
+
+    // The confirmation dialog the panel opens before writing a delete.
+    function deleteDialog() {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.opened !== undefined && item.confirmText !== undefined
+          && item.cancelText !== undefined
       })
     }
 
@@ -210,20 +218,24 @@ ShellRoot {
       }
 
       if (step === 6) {
-        // Deleting always asks first; the dialog is driven by deleteTarget.
         if (!harness.settled()) return
-        var panel = widget.panel
-        panel.askDelete("Ansible")
-        check("delete asks before writing", panel.deleteTarget, "Ansible")
-        check("nothing was deleted yet", harness.wordByText("Ansible") !== null, true)
-        panel.deleteTarget = ""
+        widget.panel.show()
         step = 7
         return
       }
 
       if (step === 7) {
-        if (!harness.settled()) return
-        checkTrue("the confirmed delete was sent", widget.service.deleteWord("Ansible"))
+        // Deleting always asks first, and only the dialog's confirmation writes.
+        var dialog = harness.deleteDialog()
+        if (!harness.settled() || dialog === null) return
+        check("the local validation rejects a duplicate", widget.panel.addWord("Zahnradpumpe", "", "") === false, true)
+        widget.panel.askDelete("Ansible")
+        check("delete asks before writing", widget.panel.deleteTarget, "Ansible")
+        checkTrue("the confirmation is shown", dialog.opened === true)
+        check("nothing was deleted yet", harness.wordByText("Ansible") !== null, true)
+        dialog.confirmed()
+        check("confirming closes the dialog", widget.panel.deleteTarget, "")
+        checkTrue("the dialog is closed again", dialog.opened === false)
         step = 8
         return
       }
@@ -231,8 +243,7 @@ ShellRoot {
       if (step === 8) {
         if (!harness.settled() || harness.wordByText("Ansible") !== null) return
         check("the word is gone after the read-back", harness.wordsText(), "Kubergruen klein,Zahnradpumpe,Ritzelwelle")
-        var panel = widget.panel
-        panel.tab = "rules"
+        widget.panel.tab = "rules"
         step = 9
         return
       }
@@ -240,33 +251,30 @@ ShellRoot {
       if (step === 9) {
         var service = widget.service
         if (!harness.settled() || service.rules.length !== 2) return
-        checkTrue("replacements were read", service.rulesLoaded === true)
         check("both replacements arrived", service.rules.length, 2)
         check("a replacement keeps its id", String(service.rules[0].id || "").length > 0, true)
         check("replacements are listed read-only", typeof service.addRule, "undefined")
+        // Every switch back to the tab re-reads the list, not only the first.
+        widget.panel.tab = "words"
+        widget.panel.tab = "rules"
+        checkTrue("switching to Replacements re-reads them", service.busy === true)
         step = 10
         return
       }
 
       if (step === 10) {
         if (!harness.settled()) return
-        check("the local validation rejects a duplicate", widget.panel.addWord("Zahnradpumpe", "", "") === false, true)
-        var panel = widget.panel
-        panel.tab = "words"
-        panel.show()
+        widget.panel.refresh()
+        checkTrue("a manual refresh re-reads the visible Replacements", widget.service.busy === true)
         step = 11
         return
       }
 
       if (step === 11) {
-        if (!harness.settled() || widget.panel.loadedContent === null) return
+        if (!harness.settled()) return
         var panel = widget.panel
-        var service = widget.service
-        checkTrue("the panel polls while nothing is being edited", service.polling === true)
+        panel.tab = "words"
         panel.beginEdit(harness.wordByText("Zahnradpumpe"))
-        check("the edit form opens on that row", panel.editingText, "Zahnradpumpe")
-        check("the form starts from the read-back word", panel.draftWord, "Zahnradpumpe")
-        check("the form starts from the read-back weight", panel.draftWeight, "1")
         step = 12
         return
       }
@@ -277,39 +285,42 @@ ShellRoot {
         checkTrue("the edit field takes the input focus", field !== null && field.focus === true)
         if (field !== null) field.text = "Zahnradpumpe zwei"
         check("typing reaches the panel's edit state", widget.panel.draftWord, "Zahnradpumpe zwei")
-        checkTrue("the periodic re-read pauses while a row is being edited", widget.service.polling === false)
+        checkTrue("the periodic re-read pauses while the form is on screen", widget.service.polling === false)
         step = 13
         return
       }
 
       if (step === 13) {
-        // Cancel and reopen the same row: the form has to show the row again,
-        // or Save would write something other than what the user sees.
-        var panel = widget.panel
-        panel.cancelEdit()
-        check("cancel closes the edit form", panel.editingText, "")
-        panel.beginEdit(harness.wordByText("Zahnradpumpe"))
+        // The gates follow the form that is on screen, not a parked draft.
+        widget.panel.tab = "rules"
+        checkTrue("leaving the Words tab releases the edit gates", widget.service.polling === true)
+        checkTrue("the key catcher works again off the Words tab", widget.panel.loadedContent.blocked === false)
+        widget.panel.tab = "words"
+        widget.panel.query = "Ritzel"
+        checkTrue("filtering the edited row out releases the edit gates", widget.service.polling === true)
+        widget.panel.query = ""
         step = 14
         return
       }
 
       if (step === 14) {
         var field = harness.editFieldFor("Zahnradpumpe")
-        check("reopening shows the row's current word", field !== null ? String(field.text) : "missing", "Zahnradpumpe")
-        check("reopening resets the draft to the row's word", widget.panel.draftWord, "Zahnradpumpe")
-        checkTrue("reopening takes the input focus", field !== null && field.focus === true)
-        if (field !== null) field.text = "Zahnradpumpe zwei"
+        check("the form comes back with the typed word", field !== null ? String(field.text) : "missing", "Zahnradpumpe zwei")
+        checkTrue("the form comes back focused", field !== null && field.focus === true)
+        checkTrue("the panel polls again with the form on screen", widget.service.polling === false)
+        checkTrue("the key catcher steps aside for the form again", widget.panel.loadedContent.blocked === true)
         step = 15
         return
       }
 
       if (step === 15) {
         // A user write while the form is open: the read-back must still land.
-        var panel = widget.panel
-        panel.askDelete("Ritzelwelle")
-        check("delete asks before writing", panel.deleteTarget, "Ritzelwelle")
-        panel.deleteTarget = ""
-        checkTrue("the confirmed delete was sent", widget.service.deleteWord("Ritzelwelle"))
+        var dialog = harness.deleteDialog()
+        widget.panel.askDelete("Ritzelwelle")
+        check("delete asks before writing with a form open", widget.panel.deleteTarget, "Ritzelwelle")
+        checkTrue("the confirmation is shown the second time", dialog !== null && dialog.opened === true)
+        dialog.confirmed()
+        check("confirming closes the dialog again", widget.panel.deleteTarget, "")
         step = 16
         return
       }

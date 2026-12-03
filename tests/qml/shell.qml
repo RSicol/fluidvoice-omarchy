@@ -39,6 +39,10 @@ ShellRoot {
 
     function checkTrue(name, got) { check(name, got === true, true) }
 
+    // The same catalog the bar uses, so a tooltip check compares against the
+    // catalogue instead of against the sentence the implementation built.
+    Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
     // The bar host's surface, as the real Bar.qml offers it to a widget.
     QtObject {
       id: fakeBar
@@ -487,6 +491,12 @@ ShellRoot {
         checkTrue("the bar icon does not read that as unreachable", widget.unreachable === false)
         checkTrue("the bar icon reads the refusal as a configuration problem", widget.refused === true)
         checkTrue("a refusal does not dim the glyph", String(widget.iconColor) === String(widget.barForeground))
+        var refusedText = strings.t("bar.refused", "")
+        var portText = strings.t("bar.checkPort", "")
+        var unreachableText = strings.t("bar.unreachable", "")
+        checkTrue("the refusal tooltip says the request was refused", refusedText !== "" && widget.tooltip.indexOf(refusedText) >= 0)
+        checkTrue("the refusal tooltip names the fix", portText !== "" && widget.tooltip.indexOf(portText) >= 0)
+        checkTrue("the refusal tooltip never says unreachable", unreachableText !== "" && widget.tooltip.indexOf(unreachableText) < 0)
         widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
         widget.service.refreshStatus()
@@ -519,23 +529,69 @@ ShellRoot {
         if (!harness.settled()) return
         check("the rejected write is still reported after a plain read", widget.service.errorKind, "notfound")
         checkTrue("the report keeps its reason after a plain read", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
-        widget.panel.refresh()
+        // A local message must not inherit the write report's stickiness.
+        check("the local validation rejects a duplicate", widget.panel.addWord("Neuewelle", "", "") === false, true)
+        check("the local message replaces the write report", widget.service.errorKind, "usage")
+        widget.service.refreshWords()
         step = 30
         return
       }
 
       if (step === 30) {
         if (!harness.settled()) return
-        checkTrue("an explicit refresh clears the write report", widget.service.hasError === false)
-        // A python setting that cannot be run must be reported, not waited on.
-        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733, python: "python3-no-such-binary" })
-        if (widget.panel) widget.panel.settings = widget.settings
-        widget.service.refreshWords()
+        checkTrue("a local message does not outlive a successful read", widget.service.hasError === false)
+        check("the local validation rejects a duplicate again", widget.panel.addWord("Neuewelle", "", "") === false, true)
+        widget.panel.refresh()
         step = 31
         return
       }
 
       if (step === 31) {
+        if (!harness.settled()) return
+        checkTrue("an explicit refresh clears a local message", widget.service.hasError === false)
+        // The successful half of the add form: fields clear only on a kept add.
+        var add = harness.addForm()
+        check("the add form has its three fields", add.length, 3)
+        if (add.length === 3) {
+          add[0].text = "Ritzelwalze"
+          add[1].text = "1.1"
+          add[2].text = "ritzelt"
+        }
+        checkTrue("the add form submits against the working fake", widget.panel.loadedContent.submitWord())
+        step = 32
+        return
+      }
+
+      if (step === 32) {
+        if (!harness.settled() || harness.wordByText("Ritzelwalze") === null) return
+        var add = harness.addForm()
+        check("the word field is empty after the kept add", add.length === 3 ? String(add[0].text) : "missing", "")
+        check("the weight field is empty after the kept add", add.length === 3 ? String(add[1].text) : "missing", "")
+        check("the alias field is empty after the kept add", add.length === 3 ? String(add[2].text) : "missing", "")
+        checkTrue("the added word is in the list the panel shows", harness.wordByText("Ritzelwalze") !== null)
+        if (add.length === 3) {
+          add[0].text = "Zahnkranz"
+          add[1].text = ""
+          add[2].text = ""
+        }
+        checkTrue("a second add is accepted", widget.panel.loadedContent.submitWord())
+        step = 33
+        return
+      }
+
+      if (step === 33) {
+        if (!harness.settled() || harness.wordByText("Zahnkranz") === null) return
+        var add = harness.addForm()
+        check("the second add clears the form too", add.length === 3 ? String(add[0].text) : "missing", "")
+        // A python setting that cannot be run must be reported, not waited on.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733, python: "python3-no-such-binary" })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshWords()
+        step = 34
+        return
+      }
+
+      if (step === 34) {
         if (widget.service.busy) return
         checkTrue("a helper that cannot be started is reported", widget.service.hasError === true)
         check("the failure is a local helper failure", widget.service.errorKind, "helper")
@@ -545,23 +601,23 @@ ShellRoot {
         var add = harness.addForm()
         check("the add form has its three fields", add.length, 3)
         if (add.length === 3) {
-          add[0].text = "Ritzelwalze"
-          add[1].text = "1.1"
-          add[2].text = "ritzelt"
+          add[0].text = "Kegelrad"
+          add[1].text = "1.2"
+          add[2].text = "kegelrad"
         }
         checkTrue("the add form submits", widget.panel.loadedContent.submitWord())
-        step = 32
+        step = 35
         return
       }
 
-      if (step === 32) {
+      if (step === 35) {
         if (widget.service.busy) return
         var add = harness.addForm()
-        check("a failed add keeps its word in the form", add.length === 3 ? String(add[0].text) : "missing", "Ritzelwalze")
-        check("a failed add keeps its weight in the form", add.length === 3 ? String(add[1].text) : "missing", "1.1")
+        check("a failed add keeps its word in the form", add.length === 3 ? String(add[0].text) : "missing", "Kegelrad")
+        check("a failed add keeps its weight in the form", add.length === 3 ? String(add[1].text) : "missing", "1.2")
         checkTrue("the add failure keeps its message", widget.service.errorKind === "helper")
         harness.tally()
-        step = 33
+        step = 36
         return
       }
     }

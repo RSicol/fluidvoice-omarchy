@@ -151,6 +151,9 @@ Item {
     if (isTransport(name)) {
       transport = name
       transportDetail = String(detail || "")
+    } else {
+      _messageSticky = false
+      notice = ""
     }
     errorKind = name
     errorDetail = String(detail || "")

@@ -288,8 +288,14 @@ def clean_weight(value):
     return weight
 
 
-def word_items(payload):
-    """Read a dictionary reply into a list of {text, weight, aliases} dicts."""
+def raw_word_items(payload):
+    """FluidVoice's own entries, validated and left exactly as they arrived.
+
+    A rename or a delete has to write the whole list back, so every field the
+    app stores per word - its id, timestamps, whatever a learned profile points
+    at - must travel with it. An entry this helper cannot read is refused here
+    rather than dropped, because dropping it would quietly delete it.
+    """
     if not isinstance(payload, dict):
         raise FvError("parse", "FluidVoice did not answer with an object", EXIT_PARSE)
     items = payload.get("items")
@@ -298,22 +304,35 @@ def word_items(payload):
     result = []
     for raw in items:
         if not isinstance(raw, dict):
-            continue
-        text = str(raw.get("text") or "")
-        if not text:
-            continue
-        entry = {"text": text}
+            raise FvError("parse", "a custom word entry is not an object", EXIT_PARSE)
+        if not str(raw.get("text") or "").strip():
+            raise FvError("parse", "a custom word entry has no text", EXIT_PARSE)
+        result.append(raw)
+    count = payload.get("count")
+    if isinstance(count, int) and count != len(result):
+        # A count that disagrees with its own list is a warning, not a failure.
+        return result, {"count": count}
+    return result, {}
+
+
+def display_items(items):
+    """The list reduced to the fields this helper reports."""
+    result = []
+    for raw in items:
+        entry = {"text": str(raw.get("text") or "")}
         if raw.get("weight") is not None:
             entry["weight"] = raw.get("weight")
         aliases = raw.get("aliases")
         if isinstance(aliases, list):
             entry["aliases"] = [str(a) for a in aliases]
         result.append(entry)
-    count = payload.get("count")
-    if isinstance(count, int) and count != len(result):
-        # A count that disagrees with its own list is a warning, not a failure.
-        return result, {"count": count}
-    return result, {}
+    return result
+
+
+def word_items(payload):
+    """Read a dictionary reply into a list of {text, weight, aliases} dicts."""
+    items, extra = raw_word_items(payload)
+    return display_items(items), extra
 
 
 def find_word(items, text):
@@ -422,7 +441,7 @@ def cmd_words_add(client, args):
     weight = clean_weight(args.weight)
     aliases = clean_aliases(args.alias)
 
-    before, _ = word_items(client.get(WORDS_PATH))
+    before, _ = raw_word_items(client.get(WORDS_PATH))
     existing = find_word(before, text)
     if existing < 0 and len(before) >= MAX_TERMS:
         raise FvError("limit", "FluidVoice allows at most %d custom words and the list is full" % MAX_TERMS, EXIT_LIMIT)
@@ -447,7 +466,7 @@ def cmd_words_update(client, args):
     weight = clean_weight(args.weight)
     aliases = clean_aliases(args.alias) if args.alias else None
 
-    before, _ = word_items(client.get(WORDS_PATH))
+    before, _ = raw_word_items(client.get(WORDS_PATH))
     index = find_word(before, old_text)
     if index < 0:
         result = {
@@ -455,23 +474,22 @@ def cmd_words_update(client, args):
             "kind": "notfound",
             "error": "no custom word matches %r" % old_text,
             "count": len(before),
-            "items": before,
+            "items": display_items(before),
         }
         return result, EXIT_NOT_FOUND
 
     current = before[index]
-    entry = {"text": new_text}
+    # Only the fields the user changed are replaced; everything else the app
+    # stores for this word travels back untouched.
+    entry = dict(current)
+    entry["text"] = new_text
     weight_value = weight if weight is not None else current.get("weight")
     if weight_value is not None:
         entry["weight"] = weight_value
     if args.clear_aliases:
-        aliases_value = []
+        entry.pop("aliases", None)
     elif aliases is not None:
-        aliases_value = aliases
-    else:
-        aliases_value = current.get("aliases") or []
-    if aliases_value:
-        entry["aliases"] = aliases_value
+        entry["aliases"] = aliases
 
     renamed = new_text.lower() != current["text"].lower()
     if not renamed:
@@ -500,7 +518,7 @@ def cmd_words_delete(client, args):
     if not args.confirm:
         raise FvError("usage", "deleting a word rewrites the whole list; pass --confirm once the user confirmed", EXIT_USAGE)
 
-    before, _ = word_items(client.get(WORDS_PATH))
+    before, _ = raw_word_items(client.get(WORDS_PATH))
     index = find_word(before, text)
     if index < 0:
         result = {
@@ -508,7 +526,7 @@ def cmd_words_delete(client, args):
             "kind": "notfound",
             "error": "no custom word matches %r" % text,
             "count": len(before),
-            "items": before,
+            "items": display_items(before),
         }
         return result, EXIT_NOT_FOUND
 

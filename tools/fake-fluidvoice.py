@@ -86,7 +86,10 @@ class State:
                 text = str(entry.get("text") or "").strip()
                 if not text:
                     raise ValueError("Invalid custom words payload: every entry needs a text")
-                item = {"text": text}
+                # Everything the caller sent is stored, like the real controller:
+                # fields this fake does not know (an id, timestamps) survive.
+                item = dict(entry)
+                item["text"] = text
                 if entry.get("weight") is not None:
                     try:
                         item["weight"] = float(entry["weight"])
@@ -151,9 +154,8 @@ def normalize_aliases(aliases):
 
 
 def normalize_entry(entry):
-    result = {"text": str(entry.get("text") or "")}
-    if entry.get("weight") is not None:
-        result["weight"] = entry["weight"]
+    result = dict(entry)
+    result["text"] = str(entry.get("text") or "")
     result["aliases"] = list(entry.get("aliases") or [])
     return result
 

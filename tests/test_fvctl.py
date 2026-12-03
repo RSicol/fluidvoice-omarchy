@@ -279,6 +279,61 @@ class Writes(HelperCase):
         self.assertEqual(code, 0)
         self.assertEqual(payload["count"], 256)
 
+    def test_rename_keeps_fields_the_panel_does_not_show(self):
+        self.state.words = [
+            {"text": "Ansible", "weight": 1.5, "aliases": [], "id": "id-1",
+             "profile": "profile-1", "createdAt": "2026-01-01T00:00:00Z"},
+            {"text": "Kubergruen", "weight": 1.2, "aliases": ["kube"], "id": "id-2"},
+        ]
+        code, payload = self.run_helper("words", "update", "--text", "Ansible", "--new-text", "AnsibleX")
+        self.assertEqual(code, 0)
+        stored = {entry["text"]: entry for entry in self.state.word_list()}
+        self.assertEqual(sorted(stored), ["AnsibleX", "Kubergruen"])
+        self.assertEqual(stored["AnsibleX"]["id"], "id-1")
+        self.assertEqual(stored["AnsibleX"]["profile"], "profile-1")
+        self.assertEqual(stored["AnsibleX"]["createdAt"], "2026-01-01T00:00:00Z")
+        self.assertEqual(stored["AnsibleX"]["weight"], 1.5)
+        self.assertEqual(stored["Kubergruen"]["id"], "id-2")
+        self.assertEqual(stored["Kubergruen"]["aliases"], ["kube"])
+        self.assertEqual(sorted(payload["items"][0]), ["aliases", "text", "weight"])
+
+    def test_rename_with_new_aliases_keeps_the_stored_id(self):
+        self.state.words = [
+            {"text": "Ansible", "weight": 1.5, "aliases": ["alt"], "id": "id-1"},
+            {"text": "Kubergruen", "weight": 1.2, "aliases": [], "id": "id-2"},
+        ]
+        code, payload = self.run_helper("words", "update", "--text", "Ansible", "--alias", "neu")
+        self.assertEqual(code, 0)
+        stored = {entry["text"]: entry for entry in self.state.word_list()}
+        self.assertEqual(stored["Ansible"]["id"], "id-1")
+        self.assertEqual(stored["Ansible"]["aliases"], ["neu"])
+
+    def test_delete_keeps_the_other_entries_untouched(self):
+        self.state.words = [
+            {"text": "Ansible", "weight": 1.5, "aliases": [], "id": "id-1"},
+            {"text": "Kubergruen", "weight": 1.2, "aliases": ["kube"], "id": "id-2"},
+            {"text": "Zahnradpumpe", "weight": 1.0, "aliases": [], "id": "id-3"},
+        ]
+        code, payload = self.run_helper("words", "delete", "--text", "Kubergruen", "--confirm")
+        self.assertEqual(code, 0)
+        stored = {entry["text"]: entry for entry in self.state.word_list()}
+        self.assertEqual(sorted(stored), ["Ansible", "Zahnradpumpe"])
+        self.assertEqual(stored["Ansible"]["id"], "id-1")
+        self.assertEqual(stored["Ansible"]["weight"], 1.5)
+        self.assertEqual(stored["Zahnradpumpe"]["id"], "id-3")
+
+    def test_an_entry_without_text_is_refused_before_writing(self):
+        self.state.words = [
+            {"text": "Ansible", "weight": 1.5, "aliases": []},
+            {"text": "", "weight": 1.0, "aliases": []},
+        ]
+        before = [dict(entry) for entry in self.state.words]
+        code, payload = self.run_helper("words", "delete", "--text", "Ansible", "--confirm")
+        self.assertEqual(code, 5)
+        self.assertEqual(payload["kind"], "parse")
+        self.assertIn("text", payload["error"])
+        self.assertEqual(self.state.words, before)
+
     def test_leading_dash_values_reach_the_api(self):
         code, payload = self.run_helper("words", "add", "--text=-Test", "--weight=1.2", "--alias=-y")
         self.assertEqual(code, 0)

@@ -27,6 +27,7 @@ ShellRoot {
     property var rowsBefore: null
     property var rulesBefore: null
     property string wordsBefore: ""
+    property string draftBefore: ""
     property string endpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT") || ""
     property string noRulesEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_RULES") || ""
     property string noWordsEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_WORDS") || ""
@@ -774,8 +775,29 @@ ShellRoot {
         var fine = harness.wordByText("Feinwelle")
         check("the alias-only edit keeps the stored weight", fine ? String(fine.weight) : "missing", "1.333")
         check("the alias-only edit lands", fine ? String(fine.aliases) : "missing", "fein welle")
-        harness.tally()
+        widget.panel.beginEdit(fine)
         step = 47
+        return
+      }
+
+      if (step === 47) {
+        // Opening the form focuses it; typing elsewhere must keep the caret there.
+        var field = harness.editFieldFor("Feinwelle")
+        checkTrue("opening the edit form focuses it", field !== null && field.focus === true)
+        harness.draftBefore = widget.panel.draftWord
+        harness.searchField().forceActiveFocus()
+        widget.service.refreshWords()
+        step = 48
+        return
+      }
+
+      if (step === 48) {
+        if (!harness.settled()) return
+        check("a read-back keeps the draft as it was", widget.panel.draftWord, harness.draftBefore)
+        checkTrue("a read-back keeps the caret in the search box", harness.searchField().focus === true)
+        checkTrue("a read-back does not pull the caret into the edit form", harness.editFieldFor("Feinwelle").focus !== true)
+        harness.tally()
+        step = 49
         return
       }
     }

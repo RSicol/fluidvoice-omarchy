@@ -18,7 +18,6 @@ KeyboardPanel {
   // creation below; re-declaring it here would shadow the base property.
   property QtObject bar: null
   property var settings: ({})
-  property var hostWidget: null
   property string pluginDir: ""
 
   readonly property var service: fv
@@ -31,6 +30,9 @@ KeyboardPanel {
   property string draftWord: ""
   property string draftWeight: ""
   property string draftAliases: ""
+  // Whether the edit form is where the user is typing: a read-back that rebuilds
+  // the rows must not pull the caret into it when they moved elsewhere.
+  property bool editFocus: false
   property string deleteTarget: ""
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -97,11 +99,16 @@ KeyboardPanel {
     deleteTarget = String(text || "")
   }
 
+  onEditingTextChanged: {
+    if (editingText === "") editFocus = false
+  }
+
   function beginEdit(row) {
     if (!row) return
     draftWord = String(row.text || "")
     draftWeight = Model.weightDraft(row.weight)
     draftAliases = Model.aliasText(row.aliases)
+    editFocus = true
     editingText = String(row.text || "")
   }
 
@@ -168,8 +175,10 @@ KeyboardPanel {
       implicitHeight: column.implicitHeight
       // Free typing: while a field is focused (or a word is being edited) the
       // key catcher steps aside and the fields get every key, j/k/h/l included.
-      blocked: panel.formOpen || titleField.activeFocus || weightField.activeFocus
-        || aliasField.activeFocus || searchField.activeFocus
+      readonly property bool fieldFocused: titleField.focus || weightField.focus
+        || aliasField.focus || searchField.focus
+      blocked: panel.formOpen || fieldFocused
+      onFieldFocusedChanged: if (fieldFocused) panel.editFocus = false
       onCloseRequested: panel.close()
 
       // The add form keeps what was typed until the reply says the add worked.
@@ -416,13 +425,13 @@ KeyboardPanel {
                     spacing: Style.space(4)
 
                     // The form is filled from the panel's draft, never from the
-                    // row, so it shows what will be saved and comes back focused
-                    // when a read-back re-creates the rows.
+                    // row, so it shows what will be saved. The focus comes back
+                    // only when the editor was where the user was typing.
                     function syncEditForm() {
                       editField.text = panel.draftWord
                       editWeightField.text = panel.draftWeight
                       editAliasField.text = panel.draftAliases
-                      editField.forceActiveFocus()
+                      if (panel.editFocus) editField.forceActiveFocus()
                     }
 
                     onVisibleChanged: if (visible) Qt.callLater(function() { editColumn.syncEditForm() })
@@ -432,6 +441,7 @@ KeyboardPanel {
                       id: editField
                       Layout.fillWidth: true
                       onTextChanged: panel.draftWord = text
+                      onFocusChanged: if (focus) panel.editFocus = true
                       foreground: panel.foreground
                       placeholderText: strings.t("field.word", "Word")
                       Keys.onReturnPressed: panel.saveEdit()

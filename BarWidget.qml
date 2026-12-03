@@ -107,7 +107,6 @@ BarWidget {
         anchorItem: button
         bar: root.bar
         settings: root.settings
-        hostWidget: root
         pluginDir: root.pluginDir
       }
     }

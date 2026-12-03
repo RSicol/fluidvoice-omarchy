@@ -227,7 +227,7 @@ Item {
     }
     if (payload.limit !== undefined && payload.limit !== null) wordLimit = Number(payload.limit)
     if (payload.items !== undefined && payload.items !== null) {
-      if (kind !== "status") words = Model.wordList(payload)
+      words = Model.wordList(payload)
     }
     return true
   }

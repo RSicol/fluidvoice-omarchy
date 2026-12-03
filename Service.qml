@@ -49,9 +49,9 @@ Item {
   property string notice: ""
   readonly property bool hasError: errorKind !== ""
 
-  // A read or write is in flight exactly while its helper process runs; these
-  // follow the process, they are never set by hand.
-  readonly property bool refreshing: wordsProcess.running
+  // A read is in flight from the moment it is asked for until its reply lands;
+  // a write is in flight while its process runs or its queue is not empty.
+  readonly property bool refreshing: wordsProcess.running || _wordsRequested
   readonly property bool writing: writeProcess.running || _writeQueue.length > 0
   // True while an edit form is actually on screen (set by the panel). The
   // periodic re-read pauses then so the timer does not rebuild the rows under
@@ -62,6 +62,10 @@ Item {
   property string _writeKind: ""
   property string _writeCommand: ""
   property bool _refreshAfterWrite: false
+  // Reads are marked as soon as they are asked for, not only once the process
+  // object starts, so busy/refreshing answer truthfully in the same turn.
+  property bool _wordsRequested: false
+  property bool _rulesRequested: false
   // Which channel the visible message belongs to: a reply clears only what its
   // own channel put there, so a health probe cannot erase a failed word read.
   property string _messageOwner: ""
@@ -71,7 +75,7 @@ Item {
   readonly property bool polling: panelOpen && !editing
 
   readonly property bool busy: statusProcess.running || refreshing
-    || rulesProcess.running || writing
+    || rulesProcess.running || _rulesRequested || writing
 
   // One health probe at shell start, so the bar icon shows the real state
   // instead of guessing; nothing else runs while the panel is closed.
@@ -122,16 +126,18 @@ Item {
   }
 
   function refreshWords() {
-    if (wordsProcess.running) {
+    if (wordsProcess.running || _wordsRequested) {
       _refreshAfterWrite = true
       return
     }
+    _wordsRequested = true
     wordsProcess.command = helperCommand(["words", "list"])
     wordsProcess.running = true
   }
 
   function refreshRules() {
-    if (rulesProcess.running) return
+    if (rulesProcess.running || _rulesRequested) return
+    _rulesRequested = true
     rulesProcess.command = helperCommand(["rules", "list"])
     rulesProcess.running = true
   }
@@ -258,10 +264,12 @@ Item {
   function processDidNotStart(kind) {
     var detail = "could not run " + pythonBin + " - check the python setting"
     if (kind === "rules") {
+      _rulesRequested = false
       rulesFailed = true
       rulesError = detail
       return
     }
+    if (kind === "words") _wordsRequested = false
     setFailure("helper", detail, kind)
     if (kind !== "write") return
     var command = _writeCommand
@@ -381,6 +389,7 @@ Item {
       root.processDidNotStart("words")
     }
     onExited: function(exitCode) {
+      root._wordsRequested = false
       root.applyProcessReply("words", wordsOut, wordsErr, "words")
       if (root._refreshAfterWrite) {
         root._refreshAfterWrite = false
@@ -403,6 +412,7 @@ Item {
       root.processDidNotStart("rules")
     }
     onExited: function(exitCode) {
+      root._rulesRequested = false
       root.applyProcessReply("rules", rulesOut, rulesErr, "rules")
     }
   }

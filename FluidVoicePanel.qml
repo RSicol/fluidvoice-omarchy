@@ -480,8 +480,10 @@ KeyboardPanel {
                     spacing: Style.space(4)
 
                     // The form is filled from the panel's draft, never from the
-                    // row, so it shows what will be saved. The caret goes back to
-                    // the field the user was typing in, if that is still the form.
+                    // row, so it shows what will be saved. The text is bound so a
+                    // delegate re-created by a read-back is born with the draft
+                    // already in it; the focus is then put back only in the field
+                    // the user was typing in, if that is still the form.
                     function fieldFor(name) {
                       if (name === "word") return editField
                       if (name === "weight") return editWeightField
@@ -489,20 +491,18 @@ KeyboardPanel {
                       return null
                     }
 
-                    function syncEditForm() {
-                      editField.text = panel.draftWord
-                      editWeightField.text = panel.draftWeight
-                      editAliasField.text = panel.draftAliases
+                    function restoreEditFocus() {
                       var target = editColumn.fieldFor(panel.editFocusField)
                       if (target !== null) target.forceActiveFocus()
                     }
 
-                    onVisibleChanged: if (visible) Qt.callLater(function() { editColumn.syncEditForm() })
-                    Component.onCompleted: if (visible) Qt.callLater(function() { editColumn.syncEditForm() })
+                    onVisibleChanged: if (visible) Qt.callLater(function() { editColumn.restoreEditFocus() })
+                    Component.onCompleted: if (wordRow.isEditing) Qt.callLater(function() { editColumn.restoreEditFocus() })
 
                     TextField {
                       id: editField
                       Layout.fillWidth: true
+                      text: panel.draftWord
                       onTextChanged: panel.draftWord = text
                       onFocusChanged: if (focus) panel.editFocusField = "word"
                       foreground: panel.foreground
@@ -519,6 +519,7 @@ KeyboardPanel {
                       TextField {
                         id: editWeightField
                         Layout.preferredWidth: Style.space(90)
+                        text: panel.draftWeight
                         onTextChanged: panel.draftWeight = text
                         onFocusChanged: if (focus) panel.editFocusField = "weight"
                         foreground: panel.foreground
@@ -531,6 +532,7 @@ KeyboardPanel {
                       TextField {
                         id: editAliasField
                         Layout.fillWidth: true
+                        text: panel.draftAliases
                         onTextChanged: panel.draftAliases = text
                         onFocusChanged: if (focus) panel.editFocusField = "aliases"
                         foreground: panel.foreground

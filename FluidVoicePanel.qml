@@ -67,6 +67,11 @@ KeyboardPanel {
     if (tab === "rules") fv.refreshRules()
   }
 
+  function resetSearch() {
+    if (panel.loadedContent) panel.loadedContent.resetSearch()
+    else query = ""
+  }
+
   onOpenChanged: {
     if (!open) {
       editingText = ""
@@ -74,7 +79,7 @@ KeyboardPanel {
     }
     fv.setOpen(open)
     if (open) {
-      query = ""
+      panel.resetSearch()
       if (tab === "rules") fv.refreshRules()
       Qt.callLater(function() {
         if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
@@ -92,7 +97,7 @@ KeyboardPanel {
 
   function beginEdit(row) {
     if (!row) return
-    draftWord = Model.plain(row.text)
+    draftWord = String(row.text || "")
     draftWeight = Model.weightText(row.weight)
     draftAliases = Model.aliasText(row.aliases)
     editingText = String(row.text || "")
@@ -178,6 +183,10 @@ KeyboardPanel {
           return true
         }
         return false
+      }
+
+      function resetSearch() {
+        if (searchField.text !== "") searchField.text = ""
       }
 
       Flickable {
@@ -290,7 +299,7 @@ KeyboardPanel {
             foreground: panel.foreground
             onTextChanged: panel.query = text
             Keys.onEscapePressed: {
-              if (text !== "") panel.query = ""
+              if (text !== "") text = ""
               else panel.close()
             }
           }

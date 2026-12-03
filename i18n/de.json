@@ -2,6 +2,7 @@
   "bar.tooltip": "FluidVoice-Wörterbuch",
   "bar.connected": "verbunden",
   "bar.unreachable": "nicht erreichbar",
+  "bar.unchecked": "noch nicht geprüft",
   "panel.title": "FluidVoice",
   "state.connected": "verbunden",
   "state.connecting": "FluidVoice wird gefragt…",

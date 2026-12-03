@@ -59,6 +59,10 @@ Item {
   readonly property bool busy: statusProcess.running || refreshing
     || rulesProcess.running || writing
 
+  // One health probe at shell start, so the bar icon shows the real state
+  // instead of guessing; nothing else runs while the panel is closed.
+  Component.onCompleted: if (helperPath !== "") refreshStatus()
+
   function stringSetting(name, fallback) {
     var value = settings ? settings[name] : undefined
     if (value === undefined || value === null) return fallback
@@ -88,6 +92,10 @@ Item {
   }
 
   function refresh() {
+    if (helperPath === "") {
+      setFailure("usage", "bin/fvctl.py cannot be run: the plugin directory is unknown")
+      return
+    }
     if (!statusKnown || !reachable) refreshStatus()
     refreshWords()
   }
@@ -169,6 +177,18 @@ Item {
     if (applyReply(kind, payload)) return
     var stderr = String(err.text === undefined || err.text === null ? "" : err.text).trim()
     if (raw.trim() === "" && stderr !== "") setFailure(payload.kind || "parse", stderr)
+  }
+
+  // Quickshell reports a process it could not execute through runningChanged()
+  // without ever emitting started(), so that is where a helper that cannot be
+  // run is reported instead of leaving the panel waiting for a reply.
+  function processDidNotStart(kind) {
+    reachable = false
+    statusKnown = true
+    setFailure("usage", "could not run " + pythonBin + " - check the python setting")
+    if (kind !== "write") return
+    _writeKind = ""
+    Qt.callLater(pumpWrites)
   }
 
   // -- writes ---------------------------------------------------------------
@@ -253,8 +273,15 @@ Item {
     id: statusProcess
     running: false
     command: []
+    property bool startedRun: false
     stdout: StdioCollector { id: statusOut; waitForEnd: true }
     stderr: StdioCollector { id: statusErr; waitForEnd: true }
+    onStarted: startedRun = true
+    onRunningChanged: {
+      if (running) return
+      if (startedRun) { startedRun = false; return }
+      root.processDidNotStart("status")
+    }
     onExited: function(exitCode) {
       root.applyProcessReply("status", statusOut, statusErr)
     }
@@ -264,8 +291,15 @@ Item {
     id: wordsProcess
     running: false
     command: []
+    property bool startedRun: false
     stdout: StdioCollector { id: wordsOut; waitForEnd: true }
     stderr: StdioCollector { id: wordsErr; waitForEnd: true }
+    onStarted: startedRun = true
+    onRunningChanged: {
+      if (running) return
+      if (startedRun) { startedRun = false; return }
+      root.processDidNotStart("words")
+    }
     onExited: function(exitCode) {
       root.applyProcessReply("words", wordsOut, wordsErr)
       if (root._refreshAfterWrite) {
@@ -279,8 +313,15 @@ Item {
     id: rulesProcess
     running: false
     command: []
+    property bool startedRun: false
     stdout: StdioCollector { id: rulesOut; waitForEnd: true }
     stderr: StdioCollector { id: rulesErr; waitForEnd: true }
+    onStarted: startedRun = true
+    onRunningChanged: {
+      if (running) return
+      if (startedRun) { startedRun = false; return }
+      root.processDidNotStart("rules")
+    }
     onExited: function(exitCode) {
       root.applyProcessReply("rules", rulesOut, rulesErr)
     }
@@ -290,8 +331,15 @@ Item {
     id: writeProcess
     running: false
     command: []
+    property bool startedRun: false
     stdout: StdioCollector { id: writeOut; waitForEnd: true }
     stderr: StdioCollector { id: writeErr; waitForEnd: true }
+    onStarted: startedRun = true
+    onRunningChanged: {
+      if (running) return
+      if (startedRun) { startedRun = false; return }
+      root.processDidNotStart("write")
+    }
     onExited: function(exitCode) {
       var kind = root._writeKind
       root.applyProcessReply(kind, writeOut, writeErr)

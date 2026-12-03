@@ -9,14 +9,15 @@ the endpoint is configurable.
 ![The panel, rendered from this repository's QML](preview.png)
 
 *The screenshot is `tests/render_preview.py` rendering this plugin's own QML
-against `tools/fake-fluidvoice.py`, so it shows the layout and the states, not
-someone's dictionary. Words shown are invented.*
+against `tools/fake-fluidvoice.py` at an earlier commit, so it is illustrative of
+the layout and the states, not someone's dictionary; the panel's hero glyph now
+also draws its badge frame. Words shown are invented.*
 
 ## What it does
 
 | | |
 |---|---|
-| Bar icon | F glyph in the bar section you place it in. Dimmed with a tooltip when FluidVoice cannot be reached. |
+| Bar icon | F glyph in the bar section you place it in. One health check at shell start decides its state: full strength when FluidVoice answered, dimmed with a tooltip only once it is confirmed unreachable, and full strength with a "not checked yet" tooltip before that. |
 | Panel | Words: search, add (with weight and aliases), edit, delete behind a confirmation. Replacements: read-only list. |
 | Writes | Read the list → change it → write it in one go → read it back. The panel always shows the read-back, never its own guess. A count that moved underneath the write is reported as a conflict instead of being ignored. |
 | Limits | 256 custom words (the model's own limit), reflected in the counter and enforced before writing. |
@@ -95,7 +96,7 @@ Settings (also in the plugin's entry in `~/.config/omarchy/shell.json`):
 | `baseUrl` | `http://127.0.0.1:47733` | Where the Local API is reachable from this machine. Must be loopback. |
 | `apiPort` | `47733` | Port FluidVoice itself listens on. Goes into the `Host` header. |
 | `python` | `python3` | Interpreter for `bin/fvctl.py`. |
-| `refreshIntervalSec` | `30` | Periodic re-read of the word list while the panel is open; the timer pauses while an edit form is on screen. A closed panel costs nothing. |
+| `refreshIntervalSec` | `30` | Periodic re-read of the word list while the panel is open; the timer pauses while an edit form is on screen. While the panel is closed there is one health check at shell start and nothing else. |
 
 ## Remove
 

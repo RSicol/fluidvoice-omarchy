@@ -268,6 +268,34 @@ class Writes(HelperCase):
             subprocess.run([sys.executable, FVCTL, "rules", "add"], capture_output=True, check=True)
 
 
+class ListWarning(unittest.TestCase):
+    """A reply whose count disagrees with its own list must reach the panel."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("fvctl_module", FVCTL)
+        cls.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.module)
+
+    @staticmethod
+    def client_with(payload):
+        return type("FakeClient", (), {"get": lambda self, path: payload})()
+
+    def test_a_disagreeing_count_is_a_warning_not_a_failure(self):
+        payload = self.module.cmd_words_list(
+            self.client_with({"count": 5, "items": [{"text": "Ansible"}]}))
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["warning"], "FluidVoice reported count 5 for 1 items")
+        self.assertNotIn("total", payload)
+
+    def test_a_matching_count_carries_no_warning(self):
+        payload = self.module.cmd_words_list(
+            self.client_with({"count": 1, "items": [{"text": "Ansible"}]}))
+        self.assertTrue(payload["ok"])
+        self.assertNotIn("warning", payload)
+
+
 class Timeout(unittest.TestCase):
     """A slow or silent endpoint must not hang the panel."""
 

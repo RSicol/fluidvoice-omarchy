@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """fvctl - talk to a FluidVoice Local API and print one JSON line per call.
 
-The FluidVoice Local API listens on 127.0.0.1:47733 on the Mac that runs
+The FluidVoice Local API listens on port 47733 on the Mac that runs
 FluidVoice (Settings > Experimental > Fluid Server). It has no authentication:
-its only guards are a loopback bind, a Host-header allowlist and a refusal of
-any request carrying an Origin header. This helper keeps all three promises:
+its socket is bound to a wildcard address, so the guards that keep other
+machines out are a loopback peer check, a Host-header allowlist and a refusal
+of any request carrying an Origin header. This helper keeps all three
+promises:
 
   * it only ever speaks to the endpoint it was given (default loopback),
   * it always sends ``Host: 127.0.0.1:<api-port>`` - the allowlist checks the
@@ -340,15 +342,25 @@ def cmd_status(client):
     }
 
 
+def count_warning(items, extra):
+    """The warning for a reply whose own count disagrees with its item list."""
+    if extra.get("count") is None:
+        return None
+    return "FluidVoice reported count %s for %d items" % (extra.get("count"), len(items))
+
+
 def cmd_words_list(client):
     items, extra = word_items(client.get(WORDS_PATH))
-    return {
+    result = {
         "ok": True,
         "count": len(items),
         "limit": MAX_TERMS,
         "items": items,
-        "total": extra.get("count"),
     }
+    warning = count_warning(items, extra)
+    if warning is not None:
+        result["warning"] = warning
+    return result
 
 
 def cmd_rules_list(client):
@@ -386,8 +398,9 @@ def _read_back(client, expect_count, expect_text=None, expect_absent=None):
         "readback": True,
     }
     warnings = []
-    if extra.get("count") is not None:
-        warnings.append("FluidVoice reported count %s for %d items" % (extra.get("count"), len(items)))
+    warning = count_warning(items, extra)
+    if warning is not None:
+        warnings.append(warning)
     if expect_count is not None and len(items) != expect_count:
         result["conflict"] = True
         warnings.append("expected %d words, FluidVoice now has %d - was the list changed elsewhere?" % (expect_count, len(items)))

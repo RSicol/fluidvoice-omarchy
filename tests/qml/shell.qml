@@ -118,6 +118,13 @@ ShellRoot {
       })
     }
 
+    // The search box: the first text field of the panel, above the word rows.
+    function searchField() {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.text !== undefined && item.placeholderText !== undefined
+      })
+    }
+
     // The confirmation dialog the panel opens before writing a delete.
     function deleteDialog() {
       return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
@@ -167,9 +174,16 @@ ShellRoot {
 
       if (step === 1) {
         // setOpen() is what the panel calls when it opens; it refreshes too.
-        if (!harness.settled() || widget.service.reachable !== true || words().length !== 3) return
+        // The shell-start health probe may still be finishing against the
+        // default endpoint, so ask again until the configured one answered.
+        if (widget.service.busy) return
+        if (widget.service.reachable !== true || words().length !== 3) {
+          widget.refresh()
+          return
+        }
         var loaded = widget.service
         checkTrue("the service reached FluidVoice", loaded.reachable === true)
+        checkTrue("the bar icon reads as connected", widget.connected === true && widget.unreachable === false)
         check("the API version is the one the helper tested against", loaded.version, "1.6.13")
         check("the word list came from the fake API", harness.wordsText(), "Ansible,Kubergruen,Zahnradpumpe")
         check("the limit comes from the read-back", loaded.wordLimit, 256)
@@ -296,9 +310,10 @@ ShellRoot {
         checkTrue("leaving the Words tab releases the edit gates", widget.service.polling === true)
         checkTrue("the key catcher works again off the Words tab", widget.panel.loadedContent.blocked === false)
         widget.panel.tab = "words"
-        widget.panel.query = "Ritzel"
+        var search = harness.searchField()
+        search.text = "Ritzel"
         checkTrue("filtering the edited row out releases the edit gates", widget.service.polling === true)
-        widget.panel.query = ""
+        search.text = ""
         step = 14
         return
       }
@@ -377,11 +392,16 @@ ShellRoot {
       }
 
       if (step === 21) {
-        // The bar host's own entry point, which the icon click does not use.
+        // The bar host's own entry point, and the search box owns its text.
+        var search = harness.searchField()
+        search.text = "Kubergruen"
+        check("typing in the search box filters the list", widget.panel.filteredWords.length, 1)
         widget.panel.hide()
         checkTrue("the panel closes", widget.opened === false)
         widget.open()
         checkTrue("the bar host opens the panel through open()", widget.opened === true)
+        check("reopening clears the search box", search.text, "")
+        check("reopening shows the unfiltered list", widget.panel.filteredWords.length, 3)
         step = 22
         return
       }
@@ -412,8 +432,28 @@ ShellRoot {
         if (!harness.settled()) return
         check("the same failure is still shown, not retried away", widget.service.errorKind, "connection")
         checkTrue("nothing is being retried in the background", widget.service.busy === false)
-        harness.tally()
+        checkTrue("the bar icon reads the failure as unreachable", widget.unreachable === true)
         step = 25
+        return
+      }
+
+      if (step === 25) {
+        // A python setting that cannot be run must be reported, not waited on.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733, python: "python3-no-such-binary" })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshWords()
+        step = 26
+        return
+      }
+
+      if (step === 26) {
+        if (widget.service.busy) return
+        checkTrue("a helper that cannot be started is reported", widget.service.hasError === true)
+        check("the failure is a local usage failure", widget.service.errorKind, "usage")
+        checkTrue("the failure names the interpreter", String(widget.service.errorDetail).indexOf("python3-no-such-binary") >= 0)
+        checkTrue("nothing waits on that process", widget.service.refreshing === false && widget.service.writing === false)
+        harness.tally()
+        step = 27
         return
       }
     }

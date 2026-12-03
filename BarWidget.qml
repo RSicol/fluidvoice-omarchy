@@ -21,22 +21,26 @@ BarWidget {
   readonly property var panel: panelLoader.item
   readonly property bool opened: panelLoader.item ? panelLoader.item.open === true : false
   readonly property var service: panelLoader.item ? panelLoader.item.service : null
+  readonly property bool statusKnown: service ? service.statusKnown === true : false
   readonly property bool connected: service ? service.reachable === true : false
+  readonly property bool unreachable: root.statusKnown && !root.connected
   readonly property string detail: service ? Model.plain(service.errorDetail) : ""
   readonly property string version: service ? Model.plain(service.version) : ""
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  // Connected reads at full strength; an unreachable Mac dims the same glyph,
-  // the way Omarchy's own Tailscale and Dropbox icons do, and the tooltip says
-  // why. Nothing in this string is trusted markup: it is neutralized first.
-  readonly property color iconColor: root.connected ? root.barForeground : Qt.darker(root.barForeground, 1.7)
+  // Connected reads at full strength, and so does the state before the first
+  // health check answered; only a confirmed unreachable Mac dims the same
+  // glyph, the way Omarchy's own Tailscale and Dropbox icons do, and the
+  // tooltip says why. Nothing in this string is trusted markup: it is
+  // neutralized first.
+  readonly property color iconColor: root.unreachable ? Qt.darker(root.barForeground, 1.7) : root.barForeground
   readonly property string tooltip: {
     var name = Model.plain(strings.t("bar.tooltip", "FluidVoice dictionary"))
     if (!service) return name
     if (root.connected) return name + " - " + Model.plain(strings.t("bar.connected", "connected")) + (root.version === "" ? "" : " " + root.version)
-    if (service.hasError) return name + " - " + Model.plain(strings.t("bar.unreachable", "unreachable")) + (root.detail === "" ? "" : ": " + root.detail)
-    return name
+    if (!root.statusKnown) return name + " - " + Model.plain(strings.t("bar.unchecked", "not checked yet"))
+    return name + " - " + Model.plain(strings.t("bar.unreachable", "unreachable")) + (root.detail === "" ? "" : ": " + root.detail)
   }
 
   function refresh() {
@@ -73,7 +77,7 @@ BarWidget {
       FvGlyph {
         size: button.canvasSize
         color: root.iconColor
-        opacity: root.connected ? 1.0 : 0.75
+        opacity: root.unreachable ? 0.75 : 1.0
       }
     }
 

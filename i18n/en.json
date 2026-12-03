@@ -2,6 +2,7 @@
   "bar.tooltip": "FluidVoice dictionary",
   "bar.connected": "connected",
   "bar.unreachable": "unreachable",
+  "bar.unchecked": "not checked yet",
   "panel.title": "FluidVoice",
   "state.connected": "connected",
   "state.connecting": "Talking to FluidVoice…",

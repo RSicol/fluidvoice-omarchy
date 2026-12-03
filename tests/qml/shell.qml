@@ -936,8 +936,27 @@ ShellRoot {
         if (!harness.settled()) return
         check("the earlier confirmation leaves the second form alone", widget.panel.editingText, "Feinwelle")
         check("the second draft survives the earlier confirmation", widget.panel.draftAliases, "row two")
-        harness.tally()
+        // Two saves in flight: the first reply must close only its own form.
+        var panel = widget.panel
+        panel.cancelEdit()
+        panel.beginEdit(harness.wordByText("Neuewelle"))
+        panel.draftAliases = "first"
+        checkTrue("row A's save is sent", panel.saveEdit())
+        panel.beginEdit(harness.wordByText("Feinwelle"))
+        panel.draftAliases = harness.aliasDraft
+        checkTrue("row B's save is sent", panel.saveEdit())
+        check("row B's form is open while A's write runs", panel.editingText, "Feinwelle")
         step = 59
+        return
+      }
+
+      if (step === 59) {
+        if (!harness.settled()) return
+        check("the first reply does not close the second form", widget.panel.editingText, "Feinwelle")
+        check("the second form keeps its draft", widget.panel.draftAliases, harness.aliasDraft)
+        check("the second save's own rejection is shown", widget.service.errorKind, "usage")
+        harness.tally()
+        step = 60
         return
       }
     }

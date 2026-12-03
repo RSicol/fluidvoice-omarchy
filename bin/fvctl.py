@@ -446,13 +446,16 @@ def cmd_words_add(client, args):
     if existing < 0 and len(before) >= MAX_TERMS:
         raise FvError("limit", "FluidVoice allows at most %d custom words and the list is full" % MAX_TERMS, EXIT_LIMIT)
 
-    entry = {"text": text}
+    # append is the API's default and its upsert: the same text (case-insensitive)
+    # is removed and re-appended, so adding an existing word rewrites it - and
+    # that rewrite starts from what the app stored, not from a bare entry, so the
+    # fields this helper does not show survive.
+    entry = dict(before[existing]) if existing >= 0 else {}
+    entry["text"] = text
     if weight is not None:
         entry["weight"] = weight
     if aliases:
         entry["aliases"] = aliases
-    # append is the API's default and its upsert: the same text (case-insensitive)
-    # is removed and re-appended, so adding an existing word rewrites it.
     _post_words(client, "append", [entry])
     expected = len(before) if existing >= 0 else len(before) + 1
     result = _read_back(client, expected, expect_text=text)

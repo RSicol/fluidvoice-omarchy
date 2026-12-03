@@ -279,6 +279,28 @@ class Writes(HelperCase):
         self.assertEqual(code, 0)
         self.assertEqual(payload["count"], 256)
 
+    def test_add_existing_word_keeps_the_stored_fields(self):
+        self.state.words = [
+            {"text": "Ansible", "weight": 1.5, "aliases": ["alt"], "id": "id-1", "profile": "p-1"},
+            {"text": "Kubergruen", "weight": 1.2, "aliases": [], "id": "id-2"},
+        ]
+        code, payload = self.run_helper("words", "add", "--text", "ansible", "--weight", "2")
+        self.assertEqual(code, 0)
+        self.assertFalse(payload["created"])
+        stored = {entry["text"]: entry for entry in self.state.word_list()}
+        self.assertEqual(sorted(stored), ["Kubergruen", "ansible"])
+        self.assertEqual(stored["ansible"]["id"], "id-1")
+        self.assertEqual(stored["ansible"]["profile"], "p-1")
+        self.assertEqual(stored["ansible"]["weight"], 2)
+        self.assertEqual(stored["ansible"]["aliases"], ["alt"])
+
+    def test_a_new_word_carries_only_what_was_given(self):
+        code, payload = self.run_helper("words", "add", "--text", "Ritzelwelle")
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["created"])
+        stored = {entry["text"]: entry for entry in self.state.word_list()}
+        self.assertEqual(sorted(stored["Ritzelwelle"]), ["aliases", "text"])
+
     def test_rename_keeps_fields_the_panel_does_not_show(self):
         self.state.words = [
             {"text": "Ansible", "weight": 1.5, "aliases": [], "id": "id-1",

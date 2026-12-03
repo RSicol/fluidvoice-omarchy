@@ -38,11 +38,11 @@ KeyboardPanel {
   // there, so typing never jumps to another field.
   property string editFocusField: ""
   property string deleteTarget: ""
-  // What the last save submitted, so its confirmation closes that form only.
-  property string savedWord: ""
-  property string savedDraftWord: ""
-  property string savedDraftWeight: ""
-  property string savedDraftAliases: ""
+  // The saves sent and not yet confirmed, in submission order: the write queue
+  // is FIFO, so each confirmation belongs to the oldest snapshot here.
+  property var pendingSaves: []
+  // A form that is opened again is a new form, even for the same word.
+  property int editGeneration: 0
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -115,12 +115,12 @@ KeyboardPanel {
 
   function beginEdit(row) {
     if (!row) return
-    savedWord = ""
     draftWord = String(row.text || "")
     draftWeight = Model.weightDraft(row.weight)
     draftAliases = Model.aliasText(row.aliases)
     draftHasWeight = row.weight !== undefined && row.weight !== null
     editFocusField = "word"
+    editGeneration += 1
     editingText = String(row.text || "")
   }
 
@@ -143,20 +143,28 @@ KeyboardPanel {
     }
     var current = editingText
     if (!fv.updateWord(current, checked.value, draftWeight, draftAliases)) return false
-    savedWord = current
-    savedDraftWord = checked.value
-    savedDraftWeight = draftWeight
-    savedDraftAliases = draftAliases
+    pendingSaves = pendingSaves.concat([{
+      generation: editGeneration,
+      word: current,
+      draftWord: checked.value,
+      weight: draftWeight,
+      aliases: draftAliases
+    }])
     return true
   }
 
-  // A confirmed update closes the form it saved and nothing else: not a form
-  // opened for another word meanwhile, and not one the user typed into since.
-  function closeSavedEdit() {
-    if (editingText === "" || editingText !== savedWord) return
-    if (draftWord !== savedDraftWord) return
-    if (draftWeight !== savedDraftWeight) return
-    if (draftAliases !== savedDraftAliases) return
+  // A confirmation closes the form its own save submitted and nothing else: not
+  // a form opened for another word meanwhile, and not one typed into since.
+  function confirmSavedEdit(ok) {
+    if (pendingSaves.length === 0) return
+    var snapshot = pendingSaves[0]
+    pendingSaves = pendingSaves.slice(1)
+    if (!ok) return
+    if (editingText === "" || editGeneration !== snapshot.generation) return
+    if (editingText !== snapshot.word) return
+    if (draftWord !== snapshot.draftWord) return
+    if (draftWeight !== snapshot.weight) return
+    if (draftAliases !== snapshot.aliases) return
     editingText = ""
   }
 
@@ -205,8 +213,8 @@ KeyboardPanel {
     // edit keeps the word, weight and aliases the user typed on screen.
     target: fv
     function onWriteFinished(command, ok) {
-      if (command !== "words update" || !ok) return
-      panel.closeSavedEdit()
+      if (command !== "words update") return
+      panel.confirmSavedEdit(ok)
     }
   }
 

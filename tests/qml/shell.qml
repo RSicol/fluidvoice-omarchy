@@ -904,8 +904,40 @@ ShellRoot {
         check("the rejected edit keeps the typed aliases", widget.panel.draftAliases, harness.aliasDraft)
         check("the rejection is a local failure", widget.service.errorKind, "usage")
         checkTrue("the rejection says what the helper refused", String(widget.service.errorDetail).indexOf("32 aliases") >= 0)
-        harness.tally()
+        // Typing while the save is still on its way must not be thrown away.
+        var panel = widget.panel
+        panel.cancelEdit()
+        panel.beginEdit(harness.wordByText("Feinwelle"))
+        panel.draftAliases = "saved alias"
+        checkTrue("the save is sent", panel.saveEdit())
+        panel.draftAliases = "typed after save"
         step = 57
+        return
+      }
+
+      if (step === 57) {
+        if (!harness.settled()) return
+        var panel = widget.panel
+        check("the confirmed save keeps a form that was typed into", panel.editingText, "Feinwelle")
+        check("the typing after the save is kept", panel.draftAliases, "typed after save")
+        // A confirmation must not close a form opened for another word.
+        panel.cancelEdit()
+        panel.beginEdit(harness.wordByText("Neuewelle"))
+        panel.draftAliases = "row one"
+        checkTrue("the first row's save is sent", panel.saveEdit())
+        panel.beginEdit(harness.wordByText("Feinwelle"))
+        panel.draftAliases = "row two"
+        check("the second row is open for editing", panel.editingText, "Feinwelle")
+        step = 58
+        return
+      }
+
+      if (step === 58) {
+        if (!harness.settled()) return
+        check("the earlier confirmation leaves the second form alone", widget.panel.editingText, "Feinwelle")
+        check("the second draft survives the earlier confirmation", widget.panel.draftAliases, "row two")
+        harness.tally()
+        step = 59
         return
       }
     }

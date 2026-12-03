@@ -38,6 +38,11 @@ KeyboardPanel {
   // there, so typing never jumps to another field.
   property string editFocusField: ""
   property string deleteTarget: ""
+  // What the last save submitted, so its confirmation closes that form only.
+  property string savedWord: ""
+  property string savedDraftWord: ""
+  property string savedDraftWeight: ""
+  property string savedDraftAliases: ""
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -136,7 +141,22 @@ KeyboardPanel {
       return false
     }
     var current = editingText
-    return fv.updateWord(current, checked.value, draftWeight, draftAliases)
+    if (!fv.updateWord(current, checked.value, draftWeight, draftAliases)) return false
+    savedWord = current
+    savedDraftWord = checked.value
+    savedDraftWeight = draftWeight
+    savedDraftAliases = draftAliases
+    return true
+  }
+
+  // A confirmed update closes the form it saved and nothing else: not a form
+  // opened for another word meanwhile, and not one the user typed into since.
+  function closeSavedEdit() {
+    if (editingText === "" || editingText !== savedWord) return
+    if (draftWord !== savedDraftWord) return
+    if (draftWeight !== savedDraftWeight) return
+    if (draftAliases !== savedDraftAliases) return
+    editingText = ""
   }
 
   function addWord(text, weight, aliases) {
@@ -185,7 +205,7 @@ KeyboardPanel {
     target: fv
     function onWriteFinished(command, ok) {
       if (command !== "words update" || !ok) return
-      if (panel.editingText !== "") panel.editingText = ""
+      panel.closeSavedEdit()
     }
   }
 

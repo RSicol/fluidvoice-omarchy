@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.rsicol.fluidvoice",
+  "name": "FluidVoice dictionary",
+  "version": "0.1.0",
+  "author": "RSicol",
+  "license": "MIT",
+  "description": "Edit the custom words of FluidVoice running on a Mac, from the Omarchy bar. Reads the dictionary through the FluidVoice Local API over a loopback endpoint, adds, edits and deletes words, and lists the instant replacements read-only.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "FluidVoice",
+    "description": "The custom words of FluidVoice on a Mac: read, search, add, edit, delete. Replacements are listed read-only.",
+    "category": "Productivity",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "baseUrl": "http://127.0.0.1:47733",
+      "apiPort": 47733,
+      "python": "python3",
+      "refreshIntervalSec": 30
+    },
+    "schema": [
+      {
+        "key": "baseUrl",
+        "type": "string",
+        "label": "FluidVoice API endpoint",
+        "description": "Loopback address of the FluidVoice Local API as seen from this machine. With an SSH local forward it is http://127.0.0.1:47733.",
+        "defaultValue": "http://127.0.0.1:47733"
+      },
+      {
+        "key": "apiPort",
+        "type": "integer",
+        "label": "Port FluidVoice listens on",
+        "description": "Used for the Host header. FluidVoice only accepts 127.0.0.1:<this port>, even when the local forward uses a different port.",
+        "min": 1,
+        "max": 65535,
+        "step": 1,
+        "defaultValue": 47733
+      },
+      {
+        "key": "python",
+        "type": "string",
+        "label": "Python interpreter",
+        "description": "Interpreter that runs bin/fvctl.py (standard library only).",
+        "defaultValue": "python3"
+      },
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval while the panel is open (seconds)",
+        "min": 5,
+        "max": 3600,
+        "step": 5,
+        "defaultValue": 30
+      }
+    ]
+  }
+}

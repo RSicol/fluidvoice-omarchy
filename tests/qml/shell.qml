@@ -1,0 +1,992 @@
+import Quickshell
+import QtQuick
+import qs.Commons as Commons
+
+// Drives the real BarWidget.qml, FluidVoicePanel.qml and Service.qml offscreen against
+// tools/fake-fluidvoice.py, which tests/qml_logic.py starts and points at with
+// FLUIDVOICE_TEST_ENDPOINT. It checks the parts that fail silently: the glyph,
+// the read-back after a write, the delete confirmation (twice, through the
+// dialog the panel shows), the Replacements tab, and that an open edit form
+// keeps what was typed and the focus while the read-backs of a delete, an add
+// and a manual refresh still land.
+//
+// Each step waits for the helper process the step before it started to finish
+// and for its read-back to show up, instead of advancing on a fixed tick: a
+// loaded machine must not turn a correct plugin into a failed check. The 45 s
+// kill timer in tests/qml_logic.py is the bound.
+//
+// Run through tests/qml_logic.py, which builds the module links this needs.
+ShellRoot {
+  Item {
+    id: harness
+    width: 420
+    height: 60
+
+    property int failures: 0
+    property int step: 0
+    property var rowsBefore: null
+    property var rulesBefore: null
+    property string wordsBefore: ""
+    property string draftBefore: ""
+    property string aliasDraft: ""
+    property string endpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT") || ""
+    property string noRulesEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_RULES") || ""
+    property string noWordsEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_WORDS") || ""
+
+    function check(name, got, want) {
+      if (String(got) === String(want)) {
+        console.log("  ok   " + name)
+      } else {
+        failures++
+        console.log("  FAIL " + name + ": got " + JSON.stringify(got)
+                    + ", wanted " + JSON.stringify(want))
+      }
+    }
+
+    function checkTrue(name, got) { check(name, got === true, true) }
+
+    // The same catalog the bar uses, so a tooltip check compares against the
+    // catalogue instead of against the sentence the implementation built.
+    Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+    // The bar host's surface, as the real Bar.qml offers it to a widget.
+    QtObject {
+      id: fakeBar
+      property color foreground: "#eeeeee"
+      property color barForeground: "#eeeeee"
+      property color background: "#111111"
+      property color urgent: "#ff5566"
+      property bool vertical: false
+      property int barSize: 28
+      property string fontFamily: "monospace"
+      property string position: "top"
+      property bool activePopout: false
+      property bool foregroundAnimationEnabled: false
+      function run(command) {}
+      function moduleWidgets(id) { return [widget] }
+      function showTooltip(target, text) {}
+      function hideTooltip(target) {}
+      function registerClickTarget(target) {}
+      function unregisterClickTarget(target) {}
+      function switchPanelFrom(owner, direction) { return false }
+    }
+
+    BarWidget {
+      id: widget
+      bar: fakeBar
+      settings: ({})
+    }
+
+    // The bar's own lookup: the icon button is the child that carries a tooltip.
+    function iconButton() {
+      for (var i = 0; i < widget.children.length; i++) {
+        if ("tooltipText" in widget.children[i]) return widget.children[i]
+      }
+      return null
+    }
+
+    function words() { return widget.service ? widget.service.words : [] }
+    function wordsText() {
+      var list = words()
+      var texts = []
+      for (var i = 0; i < list.length; i++) texts.push(String(list[i].text))
+      return texts.join(",")
+    }
+    function wordByText(text) {
+      var list = words()
+      for (var i = 0; i < list.length; i++) if (String(list[i].text) === text) return list[i]
+      return null
+    }
+
+    function findChild(item, predicate) {
+      if (item === null || item === undefined) return null
+      var list = item.children || []
+      for (var i = 0; i < list.length; i++) {
+        if (predicate(list[i])) return list[i]
+        var found = findChild(list[i], predicate)
+        if (found !== null) return found
+      }
+      return null
+    }
+
+    // Whether every item above this one is shown, so the field found is the one
+    // in the open edit form and not a hidden row's copy of the same state.
+    function shown(item) {
+      var node = item
+      while (node !== null && node !== undefined) {
+        if (node.visible === false) {
+          console.log("  hidden by " + (node.objectName !== "" ? node.objectName : "an unnamed item"))
+          return false
+        }
+        node = node.parent
+      }
+      return true
+    }
+
+    // The edit field of the form that is on screen.
+    function editFieldFor(text) {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.text !== undefined && item.placeholderText !== undefined
+          && String(item.text).indexOf(text) === 0 && harness.shown(item)
+      })
+    }
+
+    // The visible text field carrying this placeholder, e.g. the edit form's
+    // weight field (the add form's own fields come later in the panel).
+    function formField(placeholder) {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.placeholderText === placeholder && harness.shown(item)
+      })
+    }
+
+    // The search box: the first text field of the panel, above the word rows.
+    function searchField() {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.text !== undefined && item.placeholderText !== undefined
+      })
+    }
+
+    // An item the panel marks with an objectName, e.g. the Replacements hint.
+    function namedItem(name) {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.objectName === name
+      })
+    }
+
+    // The confirmation dialog the panel opens before writing a delete.
+    function deleteDialog() {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.opened !== undefined && item.confirmText !== undefined
+          && item.cancelText !== undefined
+      })
+    }
+
+    // The add form's three fields: the text fields a user meets last, after the
+    // search box and the row editors.
+    function collectFields(item, found) {
+      if (item === null || item === undefined) return
+      var list = item.children || []
+      for (var i = 0; i < list.length; i++) {
+        var child = list[i]
+        if (child.text !== undefined && child.placeholderText !== undefined) found.push(child)
+        harness.collectFields(child, found)
+      }
+    }
+
+    function addForm() {
+      var found = []
+      harness.collectFields(widget.panel ? widget.panel.loadedContent : null, found)
+      return found.length >= 3 ? found.slice(found.length - 3) : []
+    }
+
+    // True once no helper process is outstanding, so a step can look at the
+    // read-back instead of at a timer.
+    function settled() {
+      return widget.service !== null && widget.service.busy === false
+    }
+
+    function tally() {
+      if (failures === 0) console.log("  ALL OK")
+      else console.log("  " + failures + " FAILED")
+      finished = true
+    }
+    property bool finished: false
+
+    // Every write reply the service publishes. At that instant the reply's own
+    // message must already be in place and the queue must not already read as
+    // settled: a settled queue that has not published why a write failed is how
+    // a rejection disappears from the panel.
+    property int writeReplies: 0
+    property int repliesWhileIdle: 0
+
+    Connections {
+      target: widget.service
+      function onWriteFinished(command, ok) {
+        harness.writeReplies++
+        if (widget.service.writing !== true) harness.repliesWhileIdle++
+        if (ok !== true && widget.service.hasError !== true) harness.repliesWhileIdle++
+      }
+    }
+
+    Timer {
+      interval: 60
+      repeat: true
+      running: !harness.finished
+      onTriggered: harness.advance()
+    }
+
+    function advance() {
+      if (widget.service === null) return
+
+      if (step === 0) {
+        var button = iconButton()
+        checkTrue("the bar icon exists", button !== null)
+        checkTrue("the icon is drawn from our own glyph component", button !== null && button.iconComponent !== null)
+        checkTrue("the icon has a tooltip", button !== null && String(button.tooltipText).indexOf("FluidVoice") >= 0)
+        checkTrue("the widget is sized by its icon", widget.implicitWidth > 0 && widget.implicitHeight > 0)
+        checkTrue("the panel component loaded", widget.service !== null)
+        checkTrue("the endpoint is configured for the test", harness.endpoint !== "")
+        // The real settings path: the panel gets its endpoint from shell.json.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.refresh()
+        step = 1
+        return
+      }
+
+      if (step === 1) {
+        // setOpen() is what the panel calls when it opens; it refreshes too.
+        // The shell-start health probe may still be finishing against the
+        // default endpoint, so ask again until the configured one answered.
+        if (widget.service.busy) return
+        if (widget.service.reachable !== true || words().length !== 3) {
+          widget.refresh()
+          return
+        }
+        // The words reply can land before the health probe that started at
+        // shell start (against the default endpoint) finishes, so ask again
+        // until the configured endpoint has answered with its version.
+        if (widget.service.version === "") {
+          widget.service.refreshStatus()
+          return
+        }
+        var loaded = widget.service
+        checkTrue("the service reached FluidVoice", loaded.reachable === true)
+        checkTrue("the bar icon reads as connected", widget.connected === true && widget.unreachable === false)
+        check("the API version is the one the helper tested against", loaded.version, "1.6.13")
+        check("the word list came from the fake API", harness.wordsText(), "Ansible,Kubergruen,Zahnradpumpe")
+        check("the limit comes from the read-back", loaded.wordLimit, 256)
+        step = 2
+        return
+      }
+
+      if (step === 2) {
+        if (!harness.settled()) return
+        checkTrue("a word can be added", widget.service.addWord("Ritzelwelle", "1.4", "Ritzel welle"))
+        step = 3
+        return
+      }
+
+      if (step === 3) {
+        if (!harness.settled() || words().length !== 4) return
+        check("the read-back shows the new word", harness.wordsText(), "Ansible,Kubergruen,Zahnradpumpe,Ritzelwelle")
+        var added = harness.wordByText("Ritzelwelle")
+        check("the weight arrived", added ? String(added.weight) : "missing", "1.4")
+        check("aliases are the normalized read-back", added ? String(added.aliases) : "missing", "ritzel welle")
+        step = 4
+        return
+      }
+
+      if (step === 4) {
+        // Editing goes through the panel, which validates before writing.
+        if (!harness.settled()) return
+        var panel = widget.panel
+        panel.beginEdit(harness.wordByText("Kubergruen"))
+        panel.draftWord = "Kubergruen klein"
+        panel.draftWeight = "1.9"
+        panel.draftAliases = ""
+        checkTrue("the panel accepts the edit", panel.saveEdit())
+        step = 5
+        return
+      }
+
+      if (step === 5) {
+        if (!harness.settled() || harness.wordByText("Kubergruen klein") === null) return
+        check("the rename replaced the word in place", harness.wordsText(), "Ansible,Kubergruen klein,Zahnradpumpe,Ritzelwelle")
+        var renamed = harness.wordByText("Kubergruen klein")
+        check("the edited weight arrived", renamed ? String(renamed.weight) : "missing", "1.9")
+        check("the old text is gone", harness.wordByText("Kubergruen"), null)
+        step = 6
+        return
+      }
+
+      if (step === 6) {
+        if (!harness.settled()) return
+        widget.panel.show()
+        step = 7
+        return
+      }
+
+      if (step === 7) {
+        // Deleting always asks first, and only the dialog's confirmation writes.
+        var dialog = harness.deleteDialog()
+        if (!harness.settled() || dialog === null) return
+        check("the local validation rejects a duplicate", widget.panel.addWord("Zahnradpumpe", "", "") === false, true)
+        // The confirmation neutralises what FluidVoice stores before showing it.
+        widget.panel.askDelete("Kuber<gruen>\nZahnrad")
+        checkTrue("the confirmation drops markup", String(dialog.message).indexOf("<") < 0 && String(dialog.message).indexOf(">") < 0)
+        checkTrue("the neutralised word is still named", String(dialog.message).indexOf("Kubergruen Zahnrad") >= 0)
+        widget.panel.deleteTarget = ""
+        checkTrue("cancelling closes the dialog", dialog.opened === false)
+        widget.panel.askDelete("Ansible")
+        check("delete asks before writing", widget.panel.deleteTarget, "Ansible")
+        checkTrue("the confirmation is shown", dialog.opened === true)
+        check("the confirmation names the word", String(dialog.message).indexOf("Ansible") >= 0, true)
+        check("nothing was deleted yet", harness.wordByText("Ansible") !== null, true)
+        dialog.confirmed()
+        check("confirming closes the dialog", widget.panel.deleteTarget, "")
+        checkTrue("the dialog is closed again", dialog.opened === false)
+        step = 8
+        return
+      }
+
+      if (step === 8) {
+        if (!harness.settled() || harness.wordByText("Ansible") !== null) return
+        check("the word is gone after the read-back", harness.wordsText(), "Kubergruen klein,Zahnradpumpe,Ritzelwelle")
+        widget.panel.tab = "rules"
+        step = 9
+        return
+      }
+
+      if (step === 9) {
+        var service = widget.service
+        if (!harness.settled() || service.rules.length !== 2) return
+        check("both replacements arrived", service.rules.length, 2)
+        check("a replacement keeps its id", String(service.rules[0].id || "").length > 0, true)
+        // Every switch back to the tab re-reads the list, not only the first.
+        widget.panel.tab = "words"
+        widget.panel.tab = "rules"
+        checkTrue("switching to Replacements re-reads them", service.busy === true)
+        step = 10
+        return
+      }
+
+      if (step === 10) {
+        // A route FluidVoice does not serve must stay on the Replacements tab.
+        // Only that one read is in flight, so the outcome cannot depend on which
+        // other reply lands first.
+        if (!harness.settled()) return
+        harness.wordsBefore = harness.wordsText()
+        widget.settings = ({ baseUrl: harness.noRulesEndpoint, apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        harness.searchField().text = "xyz"
+        widget.service.refreshRules()
+        step = 11
+        return
+      }
+
+      if (step === 11) {
+        if (!harness.settled() || widget.service.rulesFailed !== true) return
+        var hint = harness.namedItem("rulesFailedHint")
+        var empty = harness.namedItem("rulesEmptyState")
+        var failedPrefix = strings.t("rules.failed", "").split("%1")[0].trim()
+        checkTrue("the Replacements tab says the list could not be read", hint !== null && hint.visible === true)
+        checkTrue("the hint is the catalogue sentence", failedPrefix !== "" && hint !== null && String(hint.text).indexOf(failedPrefix) >= 0)
+        checkTrue("the hint names the reason", hint !== null && String(hint.text).length > failedPrefix.length)
+        checkTrue("the tab does not claim the list is empty", empty !== null && empty.visible === false)
+        check("the refused optional read leaves the transport alone", widget.service.transport, "connected")
+        checkTrue("it leaves the panel error line empty", widget.service.hasError === false)
+        check("it leaves the words list untouched", harness.wordsText(), harness.wordsBefore)
+        check("it leaves the replacements list in place", widget.service.rules.length, 2)
+        // A rules read that works again must not claim to have repaired the words.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshRules()
+        step = 12
+        return
+      }
+
+      if (step === 12) {
+        if (!harness.settled() || widget.service.rulesFailed !== false) return
+        harness.searchField().text = ""
+        check("the served route fills the list again", widget.service.rules.length, 2)
+        harness.rulesBefore = widget.service.rules
+        widget.panel.refresh()
+        step = 13
+        return
+      }
+
+      if (step === 13) {
+        if (!harness.settled()) return
+        checkTrue("a manual refresh re-reads the visible Replacements", widget.service.rules !== harness.rulesBefore)
+        var panel = widget.panel
+        panel.tab = "words"
+        panel.beginEdit(harness.wordByText("Zahnradpumpe"))
+        step = 14
+        return
+      }
+
+      if (step === 14) {
+        var field = harness.editFieldFor("Zahnradpumpe")
+        check("the edit field shows the read-back word", field !== null ? String(field.text) : "missing", "Zahnradpumpe")
+        checkTrue("the edit field takes the input focus", field !== null && field.focus === true)
+        if (field !== null) field.text = "Zahnradpumpe zwei"
+        check("typing reaches the panel's edit state", widget.panel.draftWord, "Zahnradpumpe zwei")
+        checkTrue("the periodic re-read pauses while the form is on screen", widget.service.polling === false)
+        step = 15
+        return
+      }
+
+      if (step === 15) {
+        // The gates follow the form that is on screen, not a parked draft.
+        widget.panel.tab = "rules"
+        checkTrue("leaving the Words tab releases the edit gates", widget.service.polling === true)
+        checkTrue("the key catcher works again off the Words tab", widget.panel.loadedContent.blocked === false)
+        widget.panel.tab = "words"
+        var search = harness.searchField()
+        search.text = "Ritzel"
+        checkTrue("filtering the edited row out releases the edit gates", widget.service.polling === true)
+        search.text = ""
+        step = 16
+        return
+      }
+
+      if (step === 16) {
+        var field = harness.editFieldFor("Zahnradpumpe")
+        check("the form comes back with the typed word", field !== null ? String(field.text) : "missing", "Zahnradpumpe zwei")
+        checkTrue("the form comes back focused", field !== null && field.focus === true)
+        checkTrue("the periodic re-read stays paused once the form is back", widget.service.polling === false)
+        checkTrue("the key catcher steps aside for the form again", widget.panel.loadedContent.blocked === true)
+        step = 17
+        return
+      }
+
+      if (step === 17) {
+        // A user write while the form is open: the read-back must still land.
+        var dialog = harness.deleteDialog()
+        widget.panel.askDelete("Ritzelwelle")
+        check("delete asks before writing with a form open", widget.panel.deleteTarget, "Ritzelwelle")
+        checkTrue("the confirmation is shown the second time", dialog !== null && dialog.opened === true)
+        dialog.confirmed()
+        check("confirming closes the dialog again", widget.panel.deleteTarget, "")
+        step = 18
+        return
+      }
+
+      if (step === 18) {
+        if (!harness.settled() || harness.wordByText("Ritzelwelle") !== null) return
+        check("the deleted word is gone from the list the panel shows", harness.wordsText(), "Kubergruen klein,Zahnradpumpe")
+        check("the form stayed open", widget.panel.editingText, "Zahnradpumpe")
+        var field = harness.editFieldFor("Zahnradpumpe")
+        check("the typed word survives the delete's read-back", widget.panel.draftWord, "Zahnradpumpe zwei")
+        check("the re-created field shows the typed word", field !== null ? String(field.text) : "missing", "Zahnradpumpe zwei")
+        checkTrue("the re-created field takes the input focus", field !== null && field.focus === true)
+        step = 19
+        return
+      }
+
+      if (step === 19) {
+        checkTrue("a word can be added while the form is open", widget.panel.addWord("Neuewelle", "", ""))
+        step = 20
+        return
+      }
+
+      if (step === 20) {
+        if (!harness.settled() || harness.wordByText("Neuewelle") === null) return
+        check("the added word is in the list the panel shows", harness.wordsText(), "Kubergruen klein,Zahnradpumpe,Neuewelle")
+        check("the form stayed open after the add", widget.panel.editingText, "Zahnradpumpe")
+        var field = harness.editFieldFor("Zahnradpumpe")
+        check("the re-created field still shows the typed word", field !== null ? String(field.text) : "missing", "Zahnradpumpe zwei")
+        checkTrue("the re-created field keeps the input focus", field !== null && field.focus === true)
+        harness.rowsBefore = widget.panel.filteredWords
+        widget.panel.refresh()
+        checkTrue("a manual refresh reads the list while the form is open", widget.service.refreshing === true)
+        step = 21
+        return
+      }
+
+      if (step === 21) {
+        if (!harness.settled()) return
+        checkTrue("the manual refresh takes effect while the form is open", widget.panel.filteredWords !== harness.rowsBefore)
+        var field = harness.editFieldFor("Zahnradpumpe")
+        check("the field still shows the typed word after the refresh", field !== null ? String(field.text) : "missing", "Zahnradpumpe zwei")
+        checkTrue("the field still takes the input focus after the refresh", field !== null && field.focus === true)
+        checkTrue("the form saves what it shows", widget.panel.saveEdit())
+        step = 22
+        return
+      }
+
+      if (step === 22) {
+        if (!harness.settled() || harness.wordByText("Zahnradpumpe zwei") === null) return
+        check("the saved rename is the one the form showed", harness.wordsText(), "Kubergruen klein,Zahnradpumpe zwei,Neuewelle")
+        checkTrue("the periodic re-read resumes once the edit is closed", widget.service.polling === true)
+        step = 23
+        return
+      }
+
+      if (step === 23) {
+        // The bar host's own entry point, and the search box owns its text.
+        var search = harness.searchField()
+        search.text = "Kubergruen"
+        check("typing in the search box filters the list", widget.panel.filteredWords.length, 1)
+        widget.panel.hide()
+        checkTrue("the panel closes", widget.opened === false)
+        widget.open()
+        checkTrue("the bar host opens the panel through open()", widget.opened === true)
+        check("reopening clears the search box", search.text, "")
+        check("reopening shows the unfiltered list", widget.panel.filteredWords.length, 3)
+        step = 24
+        return
+      }
+
+      if (step === 24) {
+        if (!harness.settled()) return
+        checkTrue("the panel is error-free before the endpoint changes", widget.service.hasError === false)
+        // A closed port must be reported as a connection failure, not hidden
+        // behind a parse error and not retried.
+        widget.settings = ({ baseUrl: "http://127.0.0.1:1", apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
+        step = 25
+        return
+      }
+
+      if (step === 25) {
+        if (!harness.settled() || widget.service.hasError !== true) return
+        checkTrue("an unreachable endpoint is reported", widget.service.hasError === true)
+        check("the failure is a connection failure", widget.service.errorKind, "connection")
+        checkTrue("the service does not claim the Mac is reachable", widget.service.reachable === false)
+        checkTrue("the failure names the endpoint that refused", String(widget.service.errorDetail).length > 0)
+        step = 26
+        return
+      }
+
+      if (step === 26) {
+        if (!harness.settled()) return
+        check("the same failure is still shown, not retried away", widget.service.errorKind, "connection")
+        checkTrue("nothing is being retried in the background", widget.service.busy === false)
+        checkTrue("the bar icon reads the failure as unreachable", widget.unreachable === true)
+        checkTrue("an unreachable Mac dims the glyph", String(widget.iconColor) !== String(widget.barForeground))
+        // A local validation error is not a transport answer.
+        check("the local validation rejects a duplicate", widget.panel.addWord("Neuewelle", "", "") === false, true)
+        check("a local error leaves the transport state alone", widget.service.transport, "connection")
+        checkTrue("a local error keeps the glyph dimmed", widget.unreachable === true && String(widget.iconColor) !== String(widget.barForeground))
+        checkTrue("no local token reaches the tooltip", widget.tooltip.indexOf("word.duplicate") < 0)
+        // Put the status channel back in charge of the message, so the recovery
+        // below has to clear a transport error it did not raise itself.
+        widget.service.refreshStatus()
+        step = 27
+        return
+      }
+
+      if (step === 27) {
+        if (!harness.settled() || widget.service.errorKind !== "connection") return
+        // The way back: one successful words read, no second status probe.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshWords()
+        step = 28
+        return
+      }
+
+      if (step === 28) {
+        if (!harness.settled()) return
+        checkTrue("a successful read ends the unreachable state", widget.connected === true)
+        checkTrue("the recovered Mac is not dimmed", String(widget.iconColor) === String(widget.barForeground))
+        checkTrue("no stale transport error is left after recovery", widget.service.hasError === false)
+        check("the connected tooltip names the version", widget.tooltip.indexOf("1.6.13") >= 0, true)
+        // A wrong Host port makes FluidVoice answer 403: an answer, not silence.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47734 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
+        step = 29
+        return
+      }
+
+      if (step === 29) {
+        if (!harness.settled() || widget.service.hasError !== true) return
+        check("a refused request is an HTTP failure", widget.service.errorKind, "http")
+        check("the refusal is the transport state", widget.service.transport, "http")
+        checkTrue("a Mac that answered counts as reachable", widget.service.reachable === true)
+        checkTrue("the bar icon does not read that as unreachable", widget.unreachable === false)
+        checkTrue("the bar icon reads the refusal as a configuration problem", widget.refused === true)
+        checkTrue("a refusal does not dim the glyph", String(widget.iconColor) === String(widget.barForeground))
+        var refusedText = strings.t("bar.refused", "")
+        var portText = strings.t("bar.checkPort", "")
+        var unreachableText = strings.t("bar.unreachable", "")
+        checkTrue("the refusal tooltip says the request was refused", refusedText !== "" && widget.tooltip.indexOf(refusedText) >= 0)
+        checkTrue("the refusal tooltip names the fix", portText !== "" && widget.tooltip.indexOf(portText) >= 0)
+        checkTrue("the refusal tooltip never says unreachable", unreachableText !== "" && widget.tooltip.indexOf(unreachableText) < 0)
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
+        step = 30
+        return
+      }
+
+      if (step === 30) {
+        if (!harness.settled() || widget.service.hasError !== false) return
+        checkTrue("the right port reads as connected again", widget.connected === true)
+        // A write the helper rejects must keep its message on screen.
+        widget.panel.beginEdit({ text: "GibtEsNicht", weight: 1, aliases: [] })
+        checkTrue("the panel accepts the edit", widget.panel.saveEdit())
+        step = 31
+        return
+      }
+
+      if (step === 31) {
+        if (!harness.settled() || widget.service.hasError !== true) return
+        check("the rejected write says why", widget.service.errorKind, "notfound")
+        checkTrue("the rejected write names the word", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
+        check("a write result is not a transport state", widget.service.transport, "connected")
+        // A plain read must not erase it.
+        widget.service.refreshWords()
+        step = 32
+        return
+      }
+
+      if (step === 32) {
+        if (!harness.settled()) return
+        check("the rejected write is still reported after a plain read", widget.service.errorKind, "notfound")
+        checkTrue("the report keeps its reason after a plain read", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
+        // A local message must not inherit the write report's stickiness.
+        check("the local validation rejects a duplicate", widget.panel.addWord("Neuewelle", "", "") === false, true)
+        check("the local message replaces the write report", widget.service.errorKind, "usage")
+        widget.service.refreshWords()
+        step = 33
+        return
+      }
+
+      if (step === 33) {
+        if (!harness.settled()) return
+        checkTrue("a local message does not outlive a successful read", widget.service.hasError === false)
+        check("the local validation rejects a duplicate again", widget.panel.addWord("Neuewelle", "", "") === false, true)
+        widget.panel.refresh()
+        step = 34
+        return
+      }
+
+      if (step === 34) {
+        if (!harness.settled()) return
+        checkTrue("an explicit refresh clears a local message", widget.service.hasError === false)
+        // The successful half of the add form: fields clear only on a kept add.
+        var add = harness.addForm()
+        check("the add form has its three fields", add.length, 3)
+        if (add.length === 3) {
+          add[0].text = "Ritzelwalze"
+          add[1].text = "1.1"
+          add[2].text = "ritzelt"
+        }
+        checkTrue("the add form submits against the working fake", widget.panel.loadedContent.submitWord())
+        step = 35
+        return
+      }
+
+      if (step === 35) {
+        if (!harness.settled() || harness.wordByText("Ritzelwalze") === null) return
+        var add = harness.addForm()
+        check("the word field is empty after the kept add", add.length === 3 ? String(add[0].text) : "missing", "")
+        check("the weight field is empty after the kept add", add.length === 3 ? String(add[1].text) : "missing", "")
+        check("the alias field is empty after the kept add", add.length === 3 ? String(add[2].text) : "missing", "")
+        checkTrue("the added word is in the list the panel shows", harness.wordByText("Ritzelwalze") !== null)
+        if (add.length === 3) {
+          add[0].text = "Zahnkranz"
+          add[1].text = ""
+          add[2].text = ""
+        }
+        checkTrue("a second add is accepted", widget.panel.loadedContent.submitWord())
+        step = 36
+        return
+      }
+
+      if (step === 36) {
+        if (!harness.settled() || harness.wordByText("Zahnkranz") === null) return
+        var add = harness.addForm()
+        check("the second add clears the form too", add.length === 3 ? String(add[0].text) : "missing", "")
+        // A python setting that cannot be run must be reported, not waited on.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733, python: "python3-no-such-binary" })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshWords()
+        step = 37
+        return
+      }
+
+      if (step === 37) {
+        if (widget.service.busy) return
+        checkTrue("a helper that cannot be started is reported", widget.service.hasError === true)
+        check("the failure is a local helper failure", widget.service.errorKind, "helper")
+        checkTrue("the failure names the interpreter", String(widget.service.errorDetail).indexOf("python3-no-such-binary") >= 0)
+        checkTrue("nothing waits on that process", widget.service.refreshing === false && widget.service.writing === false)
+        checkTrue("a broken helper does not dim the glyph", widget.unreachable === false)
+        var add = harness.addForm()
+        check("the add form has its three fields", add.length, 3)
+        if (add.length === 3) {
+          add[0].text = "Kegelrad"
+          add[1].text = "1.2"
+          add[2].text = "kegelrad"
+        }
+        checkTrue("the add form submits", widget.panel.loadedContent.submitWord())
+        step = 38
+        return
+      }
+
+      if (step === 38) {
+        if (widget.service.busy) return
+        var add = harness.addForm()
+        check("a failed add keeps its word in the form", add.length === 3 ? String(add[0].text) : "missing", "Kegelrad")
+        check("a failed add keeps its weight in the form", add.length === 3 ? String(add[1].text) : "missing", "1.2")
+        checkTrue("the add failure keeps its message", widget.service.errorKind === "helper")
+        // The converse: a failed words read must survive a rules read that works.
+        widget.settings = ({ baseUrl: harness.noWordsEndpoint, apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshWords()
+        step = 39
+        return
+      }
+
+      if (step === 39) {
+        if (!harness.settled() || widget.service.hasError !== true) return
+        check("a refused words route is an HTTP failure", widget.service.errorKind, "http")
+        check("it sets the transport", widget.service.transport, "http")
+        widget.service.refreshRules()
+        step = 40
+        return
+      }
+
+      if (step === 40) {
+        if (!harness.settled() || widget.service.rulesFailed !== false) return
+        check("the replacements read succeeded here", widget.service.rules.length, 2)
+        checkTrue("a good rules read does not clear the words error", widget.service.hasError === true)
+        check("it does not clear the transport either", widget.service.transport, "http")
+        // A health probe must not erase the failed words read either.
+        widget.service.refreshStatus()
+        step = 41
+        return
+      }
+
+      if (step === 41) {
+        if (!harness.settled()) return
+        check("the health probe answered", widget.service.transport, "connected")
+        checkTrue("the failed words read is still reported", widget.service.hasError === true)
+        check("the failed words read keeps its kind", widget.service.errorKind, "http")
+        checkTrue("the panel still shows the words reason", widget.panel.metaText.indexOf(widget.service.errorDetail) >= 0)
+        // A permanently failing local configuration has an answer of its own.
+        widget.settings = ({ baseUrl: "http://100.66.1.2:47733", apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
+        step = 42
+        return
+      }
+
+      if (step === 42) {
+        if (widget.service.busy || widget.service.hasError !== true) return
+        check("a refused endpoint is a local failure", widget.service.errorKind, "usage")
+        check("the transport reads that as a local fault", widget.service.transport, "local")
+        checkTrue("the bar has an answer, not nothing", widget.statusKnown === true)
+        checkTrue("the bar shows the local fault", widget.fault === true)
+        checkTrue("a local fault is not unreachable", widget.unreachable === false)
+        var faultText = strings.t("bar.fault", "")
+        var uncheckedText = strings.t("bar.unchecked", "")
+        checkTrue("the tooltip names the local problem", faultText !== "" && widget.tooltip.indexOf(faultText) >= 0)
+        checkTrue("the tooltip is not the not-checked placeholder", uncheckedText !== "" && widget.tooltip.indexOf(uncheckedText) < 0)
+        // A value that starts with a dash has to reach the helper unchanged.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        checkTrue("a word starting with a dash is sent", widget.panel.addWord("-Test", "", "-y"))
+        step = 43
+        return
+      }
+
+      if (step === 43) {
+        if (!harness.settled() || harness.wordByText("-Test") === null) return
+        var dashed = harness.wordByText("-Test")
+        check("the dash word arrives unchanged", String(dashed.text), "-Test")
+        check("its dash alias arrives unchanged", String(dashed.aliases), "-y")
+        // Editing another field must not round the stored weight down.
+        checkTrue("a word with three decimals is added", widget.panel.addWord("Feinwelle", "1.333", ""))
+        step = 44
+        return
+      }
+
+      if (step === 44) {
+        if (!harness.settled() || harness.wordByText("Feinwelle") === null) return
+        var fine = harness.wordByText("Feinwelle")
+        check("the read-back keeps three decimals", String(fine.weight), "1.333")
+        widget.panel.beginEdit(fine)
+        step = 45
+        return
+      }
+
+      if (step === 45) {
+        check("the edit form starts from the stored weight", widget.panel.draftWeight, "1.333")
+        widget.panel.draftAliases = "fein welle"
+        checkTrue("the alias-only edit is accepted", widget.panel.saveEdit())
+        step = 46
+        return
+      }
+
+      if (step === 46) {
+        if (!harness.settled()) return
+        var fine = harness.wordByText("Feinwelle")
+        check("the alias-only edit keeps the stored weight", fine ? String(fine.weight) : "missing", "1.333")
+        check("the alias-only edit lands", fine ? String(fine.aliases) : "missing", "fein welle")
+        widget.panel.beginEdit(fine)
+        step = 47
+        return
+      }
+
+      if (step === 47) {
+        // Opening the form focuses the word field.
+        var field = harness.editFieldFor("Feinwelle")
+        checkTrue("opening the edit form focuses it", field !== null && field.focus === true)
+        // Typing in the weight field: a read-back must keep the caret there.
+        var weightField = harness.formField(strings.t("field.weight", "Weight"))
+        checkTrue("the form has a visible weight field", weightField !== null)
+        if (weightField !== null) {
+          weightField.forceActiveFocus()
+          weightField.text = "1.5"
+        }
+        harness.draftBefore = widget.panel.draftWord
+        widget.service.refreshWords()
+        step = 48
+        return
+      }
+
+      if (step === 48) {
+        if (!harness.settled()) return
+        var weightField = harness.formField(strings.t("field.weight", "Weight"))
+        check("a read-back keeps the draft as it was", widget.panel.draftWord, harness.draftBefore)
+        checkTrue("a read-back keeps the caret in the weight field", weightField !== null && weightField.focus === true)
+        checkTrue("a read-back does not pull the caret into the word field", harness.editFieldFor("Feinwelle").focus !== true)
+        checkTrue("the untouched word name is saved with the typed weight", widget.panel.saveEdit())
+        step = 49
+        return
+      }
+
+      if (step === 49) {
+        if (!harness.settled()) return
+        var fine = harness.wordByText("Feinwelle")
+        check("the saved word keeps its name", fine ? String(fine.text) : "missing", "Feinwelle")
+        check("the typed weight is saved", fine ? String(fine.weight) : "missing", "1.5")
+        widget.panel.beginEdit(fine)
+        step = 50
+        return
+      }
+
+      if (step === 50) {
+        // Typing elsewhere must not be dragged into the form either.
+        var field = harness.editFieldFor("Feinwelle")
+        checkTrue("the form takes the caret when it is opened again", field !== null && field.focus === true)
+        harness.draftBefore = widget.panel.draftWord
+        harness.searchField().forceActiveFocus()
+        widget.service.refreshWords()
+        step = 51
+        return
+      }
+
+      if (step === 51) {
+        if (!harness.settled()) return
+        check("the search read-back keeps the draft as it was", widget.panel.draftWord, harness.draftBefore)
+        checkTrue("a read-back keeps the caret in the search box", harness.searchField().focus === true)
+        checkTrue("a read-back does not pull the caret into the edit form", harness.editFieldFor("Feinwelle").focus !== true)
+        step = 52
+        return
+      }
+
+      if (step === 52) {
+        // An emptied weight field must say so instead of silently keeping 1.5.
+        widget.panel.cancelEdit()
+        widget.panel.beginEdit(harness.wordByText("Feinwelle"))
+        widget.panel.draftWeight = ""
+        checkTrue("an emptied weight is refused", widget.panel.saveEdit() === false)
+        check("the refusal is a local message", widget.service.errorKind, "usage")
+        check("the refusal names the weight", widget.service.errorDetail, "weight.required")
+        checkTrue("nothing was written", widget.service.busy === false)
+        widget.panel.cancelEdit()
+        widget.service.refreshWords()
+        step = 53
+        return
+      }
+
+      if (step === 53) {
+        if (!harness.settled()) return
+        var fine = harness.wordByText("Feinwelle")
+        check("the stored weight is unchanged", fine ? String(fine.weight) : "missing", "1.5")
+        // The delete dialog owns the keyboard: a read-back must not take it back.
+        widget.panel.beginEdit(fine)
+        step = 54
+        return
+      }
+
+      if (step === 54) {
+        var field = harness.editFieldFor("Feinwelle")
+        checkTrue("the form holds the caret again", field !== null && field.focus === true)
+        widget.panel.askDelete("Neuewelle")
+        check("opening the confirmation clears the tracked field", widget.panel.editFocusField, "")
+        widget.service.refreshWords()
+        step = 55
+        return
+      }
+
+      if (step === 55) {
+        if (!harness.settled()) return
+        check("the confirmation still asks", widget.panel.deleteTarget, "Neuewelle")
+        checkTrue("a read-back does not take the caret behind the dialog", harness.editFieldFor("Feinwelle").focus !== true)
+        widget.panel.deleteTarget = ""
+        // A rejected edit must keep the draft on screen like the add form does.
+        var many = []
+        for (var i = 0; i < 33; i++) many.push("alias" + i)
+        harness.aliasDraft = many.join(", ")
+        widget.panel.draftAliases = harness.aliasDraft
+        checkTrue("the save with too many aliases is sent", widget.panel.saveEdit())
+        check("the form stays open until the reply", widget.panel.editingText, "Feinwelle")
+        step = 56
+        return
+      }
+
+      if (step === 56) {
+        if (!harness.settled()) return
+        check("the rejected edit keeps the form open", widget.panel.editingText, "Feinwelle")
+        check("the rejected edit keeps the typed aliases", widget.panel.draftAliases, harness.aliasDraft)
+        check("the rejection is a local failure", widget.service.errorKind, "usage")
+        checkTrue("the rejection says what the helper refused", String(widget.service.errorDetail).indexOf("32 aliases") >= 0)
+        // Typing while the save is still on its way must not be thrown away.
+        var panel = widget.panel
+        panel.cancelEdit()
+        panel.beginEdit(harness.wordByText("Feinwelle"))
+        panel.draftAliases = "saved alias"
+        checkTrue("the save is sent", panel.saveEdit())
+        panel.draftAliases = "typed after save"
+        step = 57
+        return
+      }
+
+      if (step === 57) {
+        if (!harness.settled()) return
+        var panel = widget.panel
+        check("the confirmed save keeps a form that was typed into", panel.editingText, "Feinwelle")
+        check("the typing after the save is kept", panel.draftAliases, "typed after save")
+        // A confirmation must not close a form opened for another word.
+        panel.cancelEdit()
+        panel.beginEdit(harness.wordByText("Neuewelle"))
+        panel.draftAliases = "row one"
+        checkTrue("the first row's save is sent", panel.saveEdit())
+        panel.beginEdit(harness.wordByText("Feinwelle"))
+        panel.draftAliases = "row two"
+        check("the second row is open for editing", panel.editingText, "Feinwelle")
+        step = 58
+        return
+      }
+
+      if (step === 58) {
+        if (!harness.settled()) return
+        check("the earlier confirmation leaves the second form alone", widget.panel.editingText, "Feinwelle")
+        check("the second draft survives the earlier confirmation", widget.panel.draftAliases, "row two")
+        // Two saves in flight: the first reply must close only its own form.
+        var panel = widget.panel
+        panel.cancelEdit()
+        panel.beginEdit(harness.wordByText("Neuewelle"))
+        panel.draftAliases = "first"
+        checkTrue("row A's save is sent", panel.saveEdit())
+        panel.beginEdit(harness.wordByText("Feinwelle"))
+        panel.draftAliases = harness.aliasDraft
+        checkTrue("row B's save is sent", panel.saveEdit())
+        check("row B's form is open while A's write runs", panel.editingText, "Feinwelle")
+        step = 59
+        return
+      }
+
+      if (step === 59) {
+        if (!harness.settled()) return
+        check("the first reply does not close the second form", widget.panel.editingText, "Feinwelle")
+        check("the second form keeps its draft", widget.panel.draftAliases, harness.aliasDraft)
+        check("the second save's own rejection is shown", widget.service.errorKind, "usage")
+        check("no write reply raced the queue's idle state", harness.repliesWhileIdle, 0)
+        checkTrue("each queued write reported its reply", harness.writeReplies >= 2)
+        harness.tally()
+        step = 60
+        return
+      }
+    }
+  }
+}

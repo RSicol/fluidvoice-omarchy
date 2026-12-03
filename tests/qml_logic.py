@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""The plugin's own behaviour, checked offscreen against the fake API.
+
+The panel's mistakes are quiet ones: a list that shows what was typed instead of
+what FluidVoice kept, a delete that skips the confirmation, an endpoint that
+falls back to a default instead of the configured one. tests/qml/shell.qml
+drives the real BarWidget.qml, FluidVoicePanel.qml and Service.qml through those cases
+while this script builds the module links and runs tools/fake-fluidvoice.py
+beside it - so no Mac, no tunnel and no real dictionary are involved.
+
+Needs quickshell and Omarchy's qs.Commons / qs.Ui.
+
+    python3 tests/qml_logic.py [--keep]
+"""
+
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SHELL_DIR = Path(os.environ.get("OMARCHY_SHELL", "/usr/share/omarchy/shell"))
+FAKE = ROOT / "tools" / "fake-fluidvoice.py"
+PLUGIN_FILES = ("BarWidget.qml", "FluidVoicePanel.qml", "Service.qml", "Model.js", "FvGlyph.qml", "manifest.json")
+
+# A check that cannot run must fail: a skip that reads as a pass let QML errors
+# ship. Both dependencies are hard requirements.
+if shutil.which("quickshell") is None:
+    raise SystemExit("quickshell is not installed; the plugin's behaviour cannot be checked")
+if not SHELL_DIR.is_dir():
+    raise SystemExit("Omarchy's shell modules are not at %s; set OMARCHY_SHELL" % SHELL_DIR)
+if not FAKE.is_file():
+    raise SystemExit("tools/fake-fluidvoice.py is missing")
+
+
+def load_fake():
+    spec = importlib.util.spec_from_file_location("fake_fluidvoice", FAKE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def build_harness(directory):
+    harness = Path(directory)
+    for name in PLUGIN_FILES:
+        shutil.copy(ROOT / name, harness / name)
+    shutil.copytree(ROOT / "i18n", harness / "i18n")
+    shutil.copytree(ROOT / "bin", harness / "bin")
+    shutil.copytree(ROOT / "icons", harness / "icons")
+    shutil.copy(ROOT / "tests" / "qml" / "shell.qml", harness / "shell.qml")
+
+    # qs.Commons and qs.Ui resolve against the harness root, so a published
+    # checkout never carries a link into /usr/share.
+    (harness / "Commons").symlink_to(SHELL_DIR / "Commons")
+    shutil.copytree(SHELL_DIR / "Ui", harness / "Ui", symlinks=True)
+    # A layer-shell popup cannot map without a compositor, so the plain-Item
+    # stand-in with the same property surface takes its place.
+    shutil.copy(ROOT / "tests" / "qml" / "KeyboardPanel.qml", harness / "Ui" / "KeyboardPanel.qml")
+    return harness
+
+
+def main(argv):
+    fake = load_fake()
+    server, _thread, state = fake.serve()
+    endpoint = "http://127.0.0.1:%d" % server.server_address[1]
+    # The same dictionary and request log with one route refused each: the runs
+    # that prove a failed optional read and a failed required read stay apart.
+    no_rules, _thread, _same_state = fake.serve(
+        refuse_routes=("/v1/dictionary/replacements",), state=state)
+    no_rules_endpoint = "http://127.0.0.1:%d" % no_rules.server_address[1]
+    no_words, _thread, _same_state = fake.serve(
+        refuse_routes=("/v1/dictionary/custom-words",), state=state)
+    no_words_endpoint = "http://127.0.0.1:%d" % no_words.server_address[1]
+
+    # Offscreen: this checks decisions, not pixels, and runs the same on a build
+    # machine. Clearing the display keys keeps GTK's platform theme out of it.
+    env = dict(os.environ,
+               QT_QPA_PLATFORM="offscreen",
+               FLUIDVOICE_TEST_ENDPOINT=endpoint,
+               FLUIDVOICE_TEST_ENDPOINT_NO_RULES=no_rules_endpoint,
+               FLUIDVOICE_TEST_ENDPOINT_NO_WORDS=no_words_endpoint)
+    for key in ("WAYLAND_DISPLAY", "DISPLAY", "QT_QPA_PLATFORMTHEME"):
+        env.pop(key, None)
+
+    keep = "--keep" in argv
+    directory = tempfile.mkdtemp(prefix="fluidvoice-qml-")
+    try:
+        harness = build_harness(directory)
+        runtime = harness / "runtime"
+        runtime.mkdir(mode=0o700)
+        env["XDG_RUNTIME_DIR"] = str(runtime)
+
+        shell = subprocess.Popen(["quickshell", "-p", str(harness)],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, env=env)
+        timer = threading.Timer(45, shell.kill)
+        timer.start()
+        lines = []
+        for line in shell.stdout:
+            lines.append(line)
+            # The harness prints its own tally; read that instead of waiting for
+            # the timeout on every run.
+            if re.search(r"qml:\s+(ALL OK|\d+ FAILED)", re.sub(r"\x1b\[[0-9;]*m", "", line)):
+                break
+        timer.cancel()
+        shell.kill()
+        shell.wait()
+    finally:
+        server.shutdown()
+        server.server_close()
+        no_rules.shutdown()
+        no_rules.server_close()
+        no_words.shutdown()
+        no_words.server_close()
+        if keep:
+            print("harness kept at %s" % harness)
+        else:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    output = re.sub(r"\x1b\[[0-9;]*m", "", "".join(lines))
+    checks = re.findall(r"qml:\s+(ok|FAIL)\s+(.*?)\s*$", output, re.MULTILINE)
+    failed = [name for status, name in checks if status == "FAIL"]
+
+    if not checks:
+        print(output[-4000:], file=sys.stderr)
+        raise SystemExit("the harness produced no checks")
+    if failed:
+        print(output[-4000:], file=sys.stderr)
+        raise SystemExit("failed: " + "; ".join(failed))
+    if "ALL OK" not in output:
+        print(output[-4000:], file=sys.stderr)
+        raise SystemExit("the harness did not finish")
+
+    # The route allowlist is checked with the method, so a write to a read-only
+    # route cannot hide behind a path that is allowed for GET.
+    allowed = {
+        ("GET", "/v1/health"),
+        ("GET", "/v1/dictionary/custom-words"),
+        ("POST", "/v1/dictionary/custom-words"),
+        ("GET", "/v1/dictionary/replacements"),
+    }
+    requests = list(state.requests)
+    unexpected = {request for request in requests if request not in allowed}
+    if unexpected:
+        raise SystemExit("the plugin called routes it must not use: %s" % sorted(unexpected))
+    if ("POST", "/v1/dictionary/replacements") in requests:
+        raise SystemExit("phase 1 reads replacements only, but the plugin wrote them")
+
+    print('{"qml_checks": %d, "failed": 0, "routes": %d}'
+          % (len(checks), len({path for _method, path in requests})))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

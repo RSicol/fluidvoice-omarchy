@@ -38,6 +38,7 @@
   "word.duplicate": "Dieses Wort steht schon in der Liste. Bearbeite es stattdessen.",
   "word.limit": "Die Liste ist voll (256 Wörter). Lösche eines, um ein weiteres hinzuzufügen.",
   "weight.invalid": "Das Gewicht muss eine Zahl sein, zum Beispiel 1,3",
+  "weight.required": "Ein vorhandenes Wort behält sein Gewicht: trage eines ein oder brich die Bearbeitung ab.",
   "weight.tooSmall": "Das Gewicht muss größer als 0 sein.",
   "weight.tooLarge": "Das Gewicht darf höchstens 100 sein.",
   "rules.readOnly": "Ersetzungen sind in dieser Version nur lesbar: FluidVoice kann sie nur als komplette Liste schreiben, und dafür ist eine Bestätigung zu wenig.",

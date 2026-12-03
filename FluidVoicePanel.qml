@@ -30,6 +30,9 @@ KeyboardPanel {
   property string draftWord: ""
   property string draftWeight: ""
   property string draftAliases: ""
+  // Whether the row being edited has a weight at all: an emptied field then
+  // means "keep it", because this version cannot clear one.
+  property bool draftHasWeight: false
   // Which field of the edit form holds the caret - "word", "weight", "aliases"
   // or "" for anywhere else. A read-back that rebuilds the rows puts it back
   // there, so typing never jumps to another field.
@@ -97,6 +100,7 @@ KeyboardPanel {
   }
 
   function askDelete(text) {
+    editFocusField = ""
     deleteTarget = String(text || "")
   }
 
@@ -109,6 +113,7 @@ KeyboardPanel {
     draftWord = String(row.text || "")
     draftWeight = Model.weightDraft(row.weight)
     draftAliases = Model.aliasText(row.aliases)
+    draftHasWeight = row.weight !== undefined && row.weight !== null
     editFocusField = "word"
     editingText = String(row.text || "")
   }
@@ -118,6 +123,13 @@ KeyboardPanel {
   }
 
   function saveEdit() {
+    if (draftHasWeight) {
+      var weight = Model.parseWeight(draftWeight)
+      if (weight.ok && weight.value === null) {
+        fv.setMessage("usage", "weight.required")
+        return false
+      }
+    }
     var checked = Model.validateWord(draftWord, fv.words, editingText)
     if (!checked.ok) {
       fv.setMessage("usage", checked.reason)
@@ -269,6 +281,7 @@ KeyboardPanel {
 
             Button {
               text: strings.t("action.refresh", "Refresh")
+              onFocusChanged: if (focus) panel.editFocusField = ""
               fontSize: Style.font.bodySmall
               bordered: true
               foreground: panel.foreground
@@ -295,6 +308,7 @@ KeyboardPanel {
 
             Button {
               text: strings.t("tab.words", "Words") + " (" + panel.counter + ")"
+              onFocusChanged: if (focus) panel.editFocusField = ""
               selected: panel.tab === "words"
               fontSize: Style.font.bodySmall
               foreground: panel.foreground
@@ -304,6 +318,7 @@ KeyboardPanel {
 
             Button {
               text: strings.t("tab.rules", "Replacements") + " (" + fv.rules.length + ")"
+              onFocusChanged: if (focus) panel.editFocusField = ""
               selected: panel.tab === "rules"
               fontSize: Style.font.bodySmall
               foreground: panel.foreground
@@ -389,6 +404,7 @@ KeyboardPanel {
 
                     Button {
                       text: strings.t("word.edit", "Edit")
+                      onFocusChanged: if (focus) panel.editFocusField = ""
                       fontSize: Style.font.bodySmall
                       foreground: panel.foreground
                       fontFamily: panel.fontFamily
@@ -398,6 +414,7 @@ KeyboardPanel {
 
                     Button {
                       text: strings.t("word.delete", "Delete")
+                      onFocusChanged: if (focus) panel.editFocusField = ""
                       fontSize: Style.font.bodySmall
                       foreground: Commons.Color.urgent
                       fontFamily: panel.fontFamily
@@ -493,6 +510,7 @@ KeyboardPanel {
 
                       Button {
                         text: strings.t("action.save", "Save")
+                        onFocusChanged: if (focus) panel.editFocusField = ""
                         fontSize: Style.font.bodySmall
                         selected: true
                         foreground: panel.foreground
@@ -502,6 +520,7 @@ KeyboardPanel {
 
                       Button {
                         text: strings.t("action.cancel", "Cancel")
+                        onFocusChanged: if (focus) panel.editFocusField = ""
                         fontSize: Style.font.bodySmall
                         foreground: panel.foreground
                         fontFamily: panel.fontFamily
@@ -569,6 +588,7 @@ KeyboardPanel {
                 foreground: panel.foreground
                 fontFamily: panel.fontFamily
                 enabled: !fv.writing && !panel.atLimit
+                onFocusChanged: if (focus) panel.editFocusField = ""
                 onClicked: catcher.submitWord()
               }
 

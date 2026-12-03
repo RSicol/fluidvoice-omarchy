@@ -38,6 +38,7 @@
   "word.duplicate": "That word is already in the list. Edit it instead.",
   "word.limit": "The list is full (256 words). Delete one to add another.",
   "weight.invalid": "The weight must be a number, for example 1.3",
+  "weight.required": "An existing word keeps its weight: enter one, or cancel the edit.",
   "weight.tooSmall": "The weight must be greater than 0.",
   "weight.tooLarge": "The weight must be at most 100.",
   "rules.readOnly": "Replacements are read-only in this version: FluidVoice can only rewrite the whole list, which is one confirmation too many for now.",

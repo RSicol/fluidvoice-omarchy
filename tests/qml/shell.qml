@@ -842,8 +842,52 @@ ShellRoot {
         check("the search read-back keeps the draft as it was", widget.panel.draftWord, harness.draftBefore)
         checkTrue("a read-back keeps the caret in the search box", harness.searchField().focus === true)
         checkTrue("a read-back does not pull the caret into the edit form", harness.editFieldFor("Feinwelle").focus !== true)
-        harness.tally()
         step = 52
+        return
+      }
+
+      if (step === 52) {
+        // An emptied weight field must say so instead of silently keeping 1.5.
+        widget.panel.cancelEdit()
+        widget.panel.beginEdit(harness.wordByText("Feinwelle"))
+        widget.panel.draftWeight = ""
+        checkTrue("an emptied weight is refused", widget.panel.saveEdit() === false)
+        check("the refusal is a local message", widget.service.errorKind, "usage")
+        check("the refusal names the weight", widget.service.errorDetail, "weight.required")
+        checkTrue("nothing was written", widget.service.busy === false)
+        widget.panel.cancelEdit()
+        widget.service.refreshWords()
+        step = 53
+        return
+      }
+
+      if (step === 53) {
+        if (!harness.settled()) return
+        var fine = harness.wordByText("Feinwelle")
+        check("the stored weight is unchanged", fine ? String(fine.weight) : "missing", "1.5")
+        // The delete dialog owns the keyboard: a read-back must not take it back.
+        widget.panel.beginEdit(fine)
+        step = 54
+        return
+      }
+
+      if (step === 54) {
+        var field = harness.editFieldFor("Feinwelle")
+        checkTrue("the form holds the caret again", field !== null && field.focus === true)
+        widget.panel.askDelete("Neuewelle")
+        check("opening the confirmation clears the tracked field", widget.panel.editFocusField, "")
+        widget.service.refreshWords()
+        step = 55
+        return
+      }
+
+      if (step === 55) {
+        if (!harness.settled()) return
+        check("the confirmation still asks", widget.panel.deleteTarget, "Neuewelle")
+        checkTrue("a read-back does not take the caret behind the dialog", harness.editFieldFor("Feinwelle").focus !== true)
+        widget.panel.deleteTarget = ""
+        harness.tally()
+        step = 56
         return
       }
     }

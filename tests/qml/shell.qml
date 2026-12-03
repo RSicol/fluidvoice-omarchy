@@ -452,22 +452,27 @@ ShellRoot {
         checkTrue("nothing is being retried in the background", widget.service.busy === false)
         checkTrue("the bar icon reads the failure as unreachable", widget.unreachable === true)
         checkTrue("an unreachable Mac dims the glyph", String(widget.iconColor) !== String(widget.barForeground))
-        // A wrong Host port makes FluidVoice answer 403: an answer, not silence.
-        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47734 })
+        // A local validation error is not a transport answer.
+        check("the local validation rejects a duplicate", widget.panel.addWord("Neuewelle", "", "") === false, true)
+        check("a local error leaves the transport state alone", widget.service.transport, "connection")
+        checkTrue("a local error keeps the glyph dimmed", widget.unreachable === true && String(widget.iconColor) !== String(widget.barForeground))
+        checkTrue("no local token reaches the tooltip", widget.tooltip.indexOf("word.duplicate") < 0)
+        // The way back: one successful read, no second status probe.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
-        widget.service.refreshStatus()
+        widget.service.refreshWords()
         step = 25
         return
       }
 
       if (step === 25) {
-        if (!harness.settled() || widget.service.hasError !== true) return
-        check("a refused request is an HTTP failure", widget.service.errorKind, "http")
-        checkTrue("a Mac that answered counts as reachable", widget.service.reachable === true)
-        checkTrue("the bar icon does not read that as unreachable", widget.unreachable === false)
-        checkTrue("the bar icon reads the refusal as a configuration problem", widget.refused === true)
-        checkTrue("a refusal does not dim the glyph", String(widget.iconColor) === String(widget.barForeground))
-        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
+        if (!harness.settled()) return
+        checkTrue("a successful read ends the unreachable state", widget.connected === true)
+        checkTrue("the recovered Mac is not dimmed", String(widget.iconColor) === String(widget.barForeground))
+        checkTrue("no stale error is left after recovery", widget.service.hasError === false)
+        check("the connected tooltip names the version", widget.tooltip.indexOf("1.6.13") >= 0, true)
+        // A wrong Host port makes FluidVoice answer 403: an answer, not silence.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47734 })
         if (widget.panel) widget.panel.settings = widget.settings
         widget.service.refreshStatus()
         step = 26
@@ -475,46 +480,62 @@ ShellRoot {
       }
 
       if (step === 26) {
-        if (!harness.settled() || widget.service.hasError !== false) return
-        checkTrue("the right port reads as connected again", widget.connected === true)
-        // A write the helper rejects must keep its message on screen.
-        widget.panel.beginEdit({ text: "GibtEsNicht", weight: 1, aliases: [] })
-        checkTrue("the panel accepts the edit", widget.panel.saveEdit())
+        if (!harness.settled() || widget.service.hasError !== true) return
+        check("a refused request is an HTTP failure", widget.service.errorKind, "http")
+        check("the refusal is the transport state", widget.service.transport, "http")
+        checkTrue("a Mac that answered counts as reachable", widget.service.reachable === true)
+        checkTrue("the bar icon does not read that as unreachable", widget.unreachable === false)
+        checkTrue("the bar icon reads the refusal as a configuration problem", widget.refused === true)
+        checkTrue("a refusal does not dim the glyph", String(widget.iconColor) === String(widget.barForeground))
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
         step = 27
         return
       }
 
       if (step === 27) {
-        if (!harness.settled() || widget.service.hasError !== true) return
-        check("the rejected write says why", widget.service.errorKind, "notfound")
-        checkTrue("the rejected write names the word", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
-        // A plain read must not erase it.
-        widget.service.refreshWords()
+        if (!harness.settled() || widget.service.hasError !== false) return
+        checkTrue("the right port reads as connected again", widget.connected === true)
+        // A write the helper rejects must keep its message on screen.
+        widget.panel.beginEdit({ text: "GibtEsNicht", weight: 1, aliases: [] })
+        checkTrue("the panel accepts the edit", widget.panel.saveEdit())
         step = 28
         return
       }
 
       if (step === 28) {
-        if (!harness.settled()) return
-        check("the rejected write is still reported after a plain read", widget.service.errorKind, "notfound")
-        checkTrue("the report keeps its reason after a plain read", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
-        widget.panel.refresh()
+        if (!harness.settled() || widget.service.hasError !== true) return
+        check("the rejected write says why", widget.service.errorKind, "notfound")
+        checkTrue("the rejected write names the word", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
+        check("a write result is not a transport state", widget.service.transport, "connected")
+        // A plain read must not erase it.
+        widget.service.refreshWords()
         step = 29
         return
       }
 
       if (step === 29) {
         if (!harness.settled()) return
-        checkTrue("an explicit refresh clears the write report", widget.service.hasError === false)
-        // A python setting that cannot be run must be reported, not waited on.
-        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733, python: "python3-no-such-binary" })
-        if (widget.panel) widget.panel.settings = widget.settings
-        widget.service.refreshWords()
+        check("the rejected write is still reported after a plain read", widget.service.errorKind, "notfound")
+        checkTrue("the report keeps its reason after a plain read", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
+        widget.panel.refresh()
         step = 30
         return
       }
 
       if (step === 30) {
+        if (!harness.settled()) return
+        checkTrue("an explicit refresh clears the write report", widget.service.hasError === false)
+        // A python setting that cannot be run must be reported, not waited on.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733, python: "python3-no-such-binary" })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshWords()
+        step = 31
+        return
+      }
+
+      if (step === 31) {
         if (widget.service.busy) return
         checkTrue("a helper that cannot be started is reported", widget.service.hasError === true)
         check("the failure is a local helper failure", widget.service.errorKind, "helper")
@@ -529,18 +550,18 @@ ShellRoot {
           add[2].text = "ritzelt"
         }
         checkTrue("the add form submits", widget.panel.loadedContent.submitWord())
-        step = 31
+        step = 32
         return
       }
 
-      if (step === 31) {
+      if (step === 32) {
         if (widget.service.busy) return
         var add = harness.addForm()
         check("a failed add keeps its word in the form", add.length === 3 ? String(add[0].text) : "missing", "Ritzelwalze")
         check("a failed add keeps its weight in the form", add.length === 3 ? String(add[1].text) : "missing", "1.1")
         checkTrue("the add failure keeps its message", widget.service.errorKind === "helper")
         harness.tally()
-        step = 32
+        step = 33
         return
       }
     }

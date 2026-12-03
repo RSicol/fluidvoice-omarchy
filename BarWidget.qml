@@ -22,13 +22,13 @@ BarWidget {
   readonly property bool opened: panelLoader.item ? panelLoader.item.open === true : false
   readonly property var service: panelLoader.item ? panelLoader.item.service : null
   readonly property bool statusKnown: service ? service.statusKnown === true : false
-  readonly property bool connected: service ? service.reachable === true && !service.hasError : false
+  readonly property bool connected: service ? service.transport === "connected" : false
   // Only no answer at all is unreachable. An answer - even a refusal - proves
   // the Mac is there, and a local helper failure is neither.
-  readonly property bool unreachable: service ? (service.errorKind === "connection" || service.errorKind === "timeout") : false
-  readonly property bool refused: service ? service.errorKind === "http" : false
-  readonly property bool helperFault: service ? service.errorKind === "helper" : false
-  readonly property string detail: service ? Model.plain(service.errorDetail) : ""
+  readonly property bool unreachable: service ? (service.transport === "connection" || service.transport === "timeout") : false
+  readonly property bool refused: service ? service.transport === "http" : false
+  readonly property bool helperFault: service ? service.transport === "helper" : false
+  readonly property string transportDetail: service ? Model.plain(service.transportDetail) : ""
   readonly property string version: service ? Model.plain(service.version) : ""
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -42,12 +42,12 @@ BarWidget {
   readonly property string tooltip: {
     var name = Model.plain(strings.t("bar.tooltip", "FluidVoice dictionary"))
     if (!service) return name
-    if (root.helperFault) return root.detail === "" ? name : name + " - " + root.detail
+    if (root.helperFault) return root.transportDetail === "" ? name : name + " - " + root.transportDetail
     if (!root.statusKnown) return name + " - " + Model.plain(strings.t("bar.unchecked", "not checked yet"))
     if (root.connected) return name + " - " + Model.plain(strings.t("bar.connected", "connected")) + (root.version === "" ? "" : " " + root.version)
-    if (root.refused) return name + " - " + Model.plain(strings.t("bar.refused", "answers, but refuses the request")) + (root.detail === "" ? "" : ": " + root.detail) + " - " + Model.plain(strings.t("bar.checkPort", "check the endpoint and the port"))
-    if (root.unreachable) return name + " - " + Model.plain(strings.t("bar.unreachable", "unreachable")) + (root.detail === "" ? "" : ": " + root.detail)
-    return root.detail === "" ? name : name + " - " + root.detail
+    if (root.refused) return name + " - " + Model.plain(strings.t("bar.refused", "answers, but refuses the request")) + (root.transportDetail === "" ? "" : ": " + root.transportDetail) + " - " + Model.plain(strings.t("bar.checkPort", "check the endpoint and the port"))
+    if (root.unreachable) return name + " - " + Model.plain(strings.t("bar.unreachable", "unreachable")) + (root.transportDetail === "" ? "" : ": " + root.transportDetail)
+    return root.transportDetail === "" ? name : name + " - " + root.transportDetail
   }
 
   function refresh() {

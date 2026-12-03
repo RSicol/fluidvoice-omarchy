@@ -19,11 +19,14 @@ Item {
   readonly property string pythonBin: stringSetting("python", "python3")
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 30, 5, 3600)
 
-  // Connection state. reachable is the last answer from /v1/health, not a
-  // guess: the icon only claims "connected" after the API said so.
-  property bool reachable: false
+  // Transport state: what the last helper call observed about the way to
+  // FluidVoice, kept apart from the transient message below so a local
+  // validation error can neither dim nor un-dim the glyph.
+  property string transport: ""
+  property string transportDetail: ""
+  readonly property bool reachable: transport === "connected" || transport === "http" || transport === "parse"
+  readonly property bool statusKnown: transport !== ""
   property string version: ""
-  property bool statusKnown: false
   property bool panelOpen: false
 
   // Dictionary state, always the read-back from FluidVoice.
@@ -128,24 +131,28 @@ Item {
     rulesProcess.running = true
   }
 
+  function isTransport(kind) {
+    return kind === "connection" || kind === "timeout" || kind === "http"
+      || kind === "parse" || kind === "helper"
+  }
+
   function setConnected() {
-    reachable = true
-    statusKnown = true
-    if (_messageSticky) return
+    transport = "connected"
+    transportDetail = ""
+    if (_messageSticky && !isTransport(errorKind)) return
+    _messageSticky = false
     errorKind = ""
     errorDetail = ""
     notice = ""
   }
 
   function setFailure(kind, detail) {
-    if (kind === "connection" || kind === "timeout") {
-      reachable = false
-      statusKnown = true
-    } else if (kind === "http" || kind === "parse") {
-      reachable = true
-      statusKnown = true
+    var name = String(kind || "unknown")
+    if (isTransport(name)) {
+      transport = name
+      transportDetail = String(detail || "")
     }
-    errorKind = String(kind || "unknown")
+    errorKind = name
     errorDetail = String(detail || "")
   }
 

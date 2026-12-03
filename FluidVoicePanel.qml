@@ -140,17 +140,14 @@ KeyboardPanel {
   readonly property string metaText: {
     if (fv.hasError) return readable(fv.errorDetail) || strings.t("state.error", "FluidVoice is not reachable")
     if (!fv.statusKnown) return strings.t("state.connecting", "Talking to FluidVoice…")
-    if (fv.version !== "") return strings.t("state.connected", "connected") + " · v" + Model.plain(fv.version)
-    return strings.t("state.connected", "connected")
+    if (fv.transport !== "connected") return strings.t("state.error", "FluidVoice is not reachable")
+    return strings.t("state.connected", "connected") + (fv.version === "" ? "" : " · v" + Model.plain(fv.version))
   }
 
   readonly property string hintText: {
-    if (fv.hasError) {
-      if (fv.errorKind === "connection" || fv.errorKind === "timeout") return strings.t("hint.tunnel", "Is the FluidVoice tunnel running?")
-      if (fv.errorKind === "http") return strings.t("hint.http", "FluidVoice refused the request. Check the endpoint and the Host port in the plugin settings.")
-      if (fv.errorKind === "parse") return strings.t("hint.parse", "FluidVoice answered in a way this plugin does not understand. The tested version is 1.6.13.")
-      return ""
-    }
+    if (fv.transport === "connection" || fv.transport === "timeout") return strings.t("hint.tunnel", "Is the FluidVoice tunnel running?")
+    if (fv.transport === "http") return strings.t("hint.http", "FluidVoice refused the request. Check the endpoint and the Host port in the plugin settings.")
+    if (fv.transport === "parse") return strings.t("hint.parse", "FluidVoice answered in a way this plugin does not understand. The tested version is 1.6.13.")
     if (fv.notice !== "") return readable(fv.notice)
     return ""
   }

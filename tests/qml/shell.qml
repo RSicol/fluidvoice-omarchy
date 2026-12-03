@@ -227,6 +227,13 @@ ShellRoot {
           widget.refresh()
           return
         }
+        // The words reply can land before the health probe that started at
+        // shell start (against the default endpoint) finishes, so ask again
+        // until the configured endpoint has answered with its version.
+        if (widget.service.version === "") {
+          widget.service.refreshStatus()
+          return
+        }
         var loaded = widget.service
         checkTrue("the service reached FluidVoice", loaded.reachable === true)
         checkTrue("the bar icon reads as connected", widget.connected === true && widget.unreachable === false)

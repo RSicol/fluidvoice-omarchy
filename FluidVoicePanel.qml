@@ -37,7 +37,12 @@ KeyboardPanel {
   // or "" for anywhere else. A read-back that rebuilds the rows puts it back
   // there, so typing never jumps to another field.
   property string editFocusField: ""
+  // The field that had the caret when the delete confirmation opened. The
+  // confirmation owns the keyboard while it is up, so the form loses it then and
+  // gets it back - in that same field - once the confirmation closes.
+  property string deleteReturnFocus: ""
   property string deleteTarget: ""
+  signal editFocusRestored()
   // The saves sent and not yet confirmed, in submission order: the write queue
   // is FIFO, so each confirmation belongs to the oldest snapshot here.
   property var pendingSaves: []
@@ -105,8 +110,20 @@ KeyboardPanel {
   }
 
   function askDelete(text) {
+    deleteReturnFocus = editFocusField
     editFocusField = ""
     deleteTarget = String(text || "")
+    // Keys belong to the confirmation while it is up, not to the form behind it.
+    if (loadedContent) loadedContent.forceActiveFocus()
+  }
+
+  onDeleteTargetChanged: {
+    if (deleteTarget !== "" || deleteReturnFocus === "") return
+    var field = deleteReturnFocus
+    deleteReturnFocus = ""
+    if (!open) return
+    editFocusField = field
+    editFocusRestored()
   }
 
   onEditingTextChanged: {
@@ -498,6 +515,15 @@ KeyboardPanel {
 
                     onVisibleChanged: if (visible) Qt.callLater(function() { editColumn.restoreEditFocus() })
                     Component.onCompleted: if (wordRow.isEditing) Qt.callLater(function() { editColumn.restoreEditFocus() })
+                    // The delete confirmation took the keyboard; closing it hands the
+                    // caret back to the field it was in before, without waiting for
+                    // the read-back to rebuild this row.
+                    Connections {
+                      target: panel
+                      function onEditFocusRestored() {
+                        if (wordRow.isEditing) Qt.callLater(function() { editColumn.restoreEditFocus() })
+                      }
+                    }
 
                     TextField {
                       id: editField

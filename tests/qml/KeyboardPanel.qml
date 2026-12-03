@@ -44,6 +44,12 @@ Item {
   // show it instead of inheriting the Loader's placeholder visibility.
   onParentChanged: if (parent) parent.visible = true
 
+  // The real popup keeps its content loaded once it has opened (KeyboardPanel's
+  // ensureContent sets contentRequested), so a reopened panel still owns the
+  // same search field and fields. Do the same here: unloading on close would
+  // make a harness reference to a field point at a destroyed item.
+  onOpenChanged: if (open) contentRequested = true
+
   // Offscreen there is no popup to map; the harness shows the content in place.
   visible: open
 

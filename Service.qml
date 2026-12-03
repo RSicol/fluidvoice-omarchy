@@ -148,13 +148,20 @@ Item {
     return ""
   }
 
-  // A successful reply: the transport answered, and the message goes away only
-  // when the same channel put it there. `owner` is "status", "words", "write"
-  // or "" for a plain validation message.
+  // Failures that are about the way to FluidVoice itself rather than about one
+  // route: a reply on any route heals them, so a recovered tunnel does not leave
+  // a stale "connection refused" on screen.
+  function transportWide(kind) {
+    return kind === "connection" || kind === "timeout" || kind === "helper"
+  }
+
+  // A successful reply: the transport answered, and a transport-wide failure
+  // heals with it, whoever reported it. A route's own failure or a write report
+  // stays with the channel that set it.
   function setConnected(owner, warning) {
     transport = "connected"
     transportDetail = ""
-    if (_messageOwner !== "" && _messageOwner !== owner) return
+    if (_messageOwner !== "" && _messageOwner !== owner && !transportWide(errorKind)) return
     var text = warning !== undefined && warning !== null ? String(warning) : ""
     _messageOwner = text !== "" ? String(owner) : ""
     errorKind = ""

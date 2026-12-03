@@ -516,29 +516,38 @@ ShellRoot {
         check("a local error leaves the transport state alone", widget.service.transport, "connection")
         checkTrue("a local error keeps the glyph dimmed", widget.unreachable === true && String(widget.iconColor) !== String(widget.barForeground))
         checkTrue("no local token reaches the tooltip", widget.tooltip.indexOf("word.duplicate") < 0)
-        // The way back: one successful read, no second status probe.
-        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
-        if (widget.panel) widget.panel.settings = widget.settings
-        widget.service.refreshWords()
+        // Put the status channel back in charge of the message, so the recovery
+        // below has to clear a transport error it did not raise itself.
+        widget.service.refreshStatus()
         step = 27
         return
       }
 
       if (step === 27) {
-        if (!harness.settled()) return
-        checkTrue("a successful read ends the unreachable state", widget.connected === true)
-        checkTrue("the recovered Mac is not dimmed", String(widget.iconColor) === String(widget.barForeground))
-        checkTrue("no stale error is left after recovery", widget.service.hasError === false)
-        check("the connected tooltip names the version", widget.tooltip.indexOf("1.6.13") >= 0, true)
-        // A wrong Host port makes FluidVoice answer 403: an answer, not silence.
-        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47734 })
+        if (!harness.settled() || widget.service.errorKind !== "connection") return
+        // The way back: one successful words read, no second status probe.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
-        widget.service.refreshStatus()
+        widget.service.refreshWords()
         step = 28
         return
       }
 
       if (step === 28) {
+        if (!harness.settled()) return
+        checkTrue("a successful read ends the unreachable state", widget.connected === true)
+        checkTrue("the recovered Mac is not dimmed", String(widget.iconColor) === String(widget.barForeground))
+        checkTrue("no stale transport error is left after recovery", widget.service.hasError === false)
+        check("the connected tooltip names the version", widget.tooltip.indexOf("1.6.13") >= 0, true)
+        // A wrong Host port makes FluidVoice answer 403: an answer, not silence.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47734 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
+        step = 29
+        return
+      }
+
+      if (step === 29) {
         if (!harness.settled() || widget.service.hasError !== true) return
         check("a refused request is an HTTP failure", widget.service.errorKind, "http")
         check("the refusal is the transport state", widget.service.transport, "http")
@@ -555,38 +564,26 @@ ShellRoot {
         widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
         widget.service.refreshStatus()
-        step = 29
-        return
-      }
-
-      if (step === 29) {
-        if (!harness.settled() || widget.service.hasError !== false) return
-        checkTrue("the right port reads as connected again", widget.connected === true)
-        // A write the helper rejects must keep its message on screen.
-        widget.panel.beginEdit({ text: "GibtEsNicht", weight: 1, aliases: [] })
-        checkTrue("the panel accepts the edit", widget.panel.saveEdit())
         step = 30
         return
       }
 
       if (step === 30) {
-        if (!harness.settled() || widget.service.hasError !== true) return
-        check("the rejected write says why", widget.service.errorKind, "notfound")
-        checkTrue("the rejected write names the word", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
-        check("a write result is not a transport state", widget.service.transport, "connected")
-        // A plain read must not erase it.
-        widget.service.refreshWords()
+        if (!harness.settled() || widget.service.hasError !== false) return
+        checkTrue("the right port reads as connected again", widget.connected === true)
+        // A write the helper rejects must keep its message on screen.
+        widget.panel.beginEdit({ text: "GibtEsNicht", weight: 1, aliases: [] })
+        checkTrue("the panel accepts the edit", widget.panel.saveEdit())
         step = 31
         return
       }
 
       if (step === 31) {
-        if (!harness.settled()) return
-        check("the rejected write is still reported after a plain read", widget.service.errorKind, "notfound")
-        checkTrue("the report keeps its reason after a plain read", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
-        // A local message must not inherit the write report's stickiness.
-        check("the local validation rejects a duplicate", widget.panel.addWord("Neuewelle", "", "") === false, true)
-        check("the local message replaces the write report", widget.service.errorKind, "usage")
+        if (!harness.settled() || widget.service.hasError !== true) return
+        check("the rejected write says why", widget.service.errorKind, "notfound")
+        checkTrue("the rejected write names the word", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
+        check("a write result is not a transport state", widget.service.transport, "connected")
+        // A plain read must not erase it.
         widget.service.refreshWords()
         step = 32
         return
@@ -594,14 +591,26 @@ ShellRoot {
 
       if (step === 32) {
         if (!harness.settled()) return
-        checkTrue("a local message does not outlive a successful read", widget.service.hasError === false)
-        check("the local validation rejects a duplicate again", widget.panel.addWord("Neuewelle", "", "") === false, true)
-        widget.panel.refresh()
+        check("the rejected write is still reported after a plain read", widget.service.errorKind, "notfound")
+        checkTrue("the report keeps its reason after a plain read", String(widget.service.errorDetail).indexOf("GibtEsNicht") >= 0)
+        // A local message must not inherit the write report's stickiness.
+        check("the local validation rejects a duplicate", widget.panel.addWord("Neuewelle", "", "") === false, true)
+        check("the local message replaces the write report", widget.service.errorKind, "usage")
+        widget.service.refreshWords()
         step = 33
         return
       }
 
       if (step === 33) {
+        if (!harness.settled()) return
+        checkTrue("a local message does not outlive a successful read", widget.service.hasError === false)
+        check("the local validation rejects a duplicate again", widget.panel.addWord("Neuewelle", "", "") === false, true)
+        widget.panel.refresh()
+        step = 34
+        return
+      }
+
+      if (step === 34) {
         if (!harness.settled()) return
         checkTrue("an explicit refresh clears a local message", widget.service.hasError === false)
         // The successful half of the add form: fields clear only on a kept add.
@@ -613,11 +622,11 @@ ShellRoot {
           add[2].text = "ritzelt"
         }
         checkTrue("the add form submits against the working fake", widget.panel.loadedContent.submitWord())
-        step = 34
+        step = 35
         return
       }
 
-      if (step === 34) {
+      if (step === 35) {
         if (!harness.settled() || harness.wordByText("Ritzelwalze") === null) return
         var add = harness.addForm()
         check("the word field is empty after the kept add", add.length === 3 ? String(add[0].text) : "missing", "")
@@ -630,11 +639,11 @@ ShellRoot {
           add[2].text = ""
         }
         checkTrue("a second add is accepted", widget.panel.loadedContent.submitWord())
-        step = 35
+        step = 36
         return
       }
 
-      if (step === 35) {
+      if (step === 36) {
         if (!harness.settled() || harness.wordByText("Zahnkranz") === null) return
         var add = harness.addForm()
         check("the second add clears the form too", add.length === 3 ? String(add[0].text) : "missing", "")
@@ -642,11 +651,11 @@ ShellRoot {
         widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733, python: "python3-no-such-binary" })
         if (widget.panel) widget.panel.settings = widget.settings
         widget.service.refreshWords()
-        step = 36
+        step = 37
         return
       }
 
-      if (step === 36) {
+      if (step === 37) {
         if (widget.service.busy) return
         checkTrue("a helper that cannot be started is reported", widget.service.hasError === true)
         check("the failure is a local helper failure", widget.service.errorKind, "helper")
@@ -661,11 +670,11 @@ ShellRoot {
           add[2].text = "kegelrad"
         }
         checkTrue("the add form submits", widget.panel.loadedContent.submitWord())
-        step = 37
+        step = 38
         return
       }
 
-      if (step === 37) {
+      if (step === 38) {
         if (widget.service.busy) return
         var add = harness.addForm()
         check("a failed add keeps its word in the form", add.length === 3 ? String(add[0].text) : "missing", "Kegelrad")
@@ -675,31 +684,31 @@ ShellRoot {
         widget.settings = ({ baseUrl: harness.noWordsEndpoint, apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
         widget.service.refreshWords()
-        step = 38
-        return
-      }
-
-      if (step === 38) {
-        if (!harness.settled() || widget.service.hasError !== true) return
-        check("a refused words route is an HTTP failure", widget.service.errorKind, "http")
-        check("it sets the transport", widget.service.transport, "http")
-        widget.service.refreshRules()
         step = 39
         return
       }
 
       if (step === 39) {
+        if (!harness.settled() || widget.service.hasError !== true) return
+        check("a refused words route is an HTTP failure", widget.service.errorKind, "http")
+        check("it sets the transport", widget.service.transport, "http")
+        widget.service.refreshRules()
+        step = 40
+        return
+      }
+
+      if (step === 40) {
         if (!harness.settled() || widget.service.rulesFailed !== false) return
         check("the replacements read succeeded here", widget.service.rules.length, 2)
         checkTrue("a good rules read does not clear the words error", widget.service.hasError === true)
         check("it does not clear the transport either", widget.service.transport, "http")
         // A health probe must not erase the failed words read either.
         widget.service.refreshStatus()
-        step = 40
+        step = 41
         return
       }
 
-      if (step === 40) {
+      if (step === 41) {
         if (!harness.settled()) return
         check("the health probe answered", widget.service.transport, "connected")
         checkTrue("the failed words read is still reported", widget.service.hasError === true)
@@ -709,11 +718,11 @@ ShellRoot {
         widget.settings = ({ baseUrl: "http://100.66.1.2:47733", apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
         widget.service.refreshStatus()
-        step = 41
+        step = 42
         return
       }
 
-      if (step === 41) {
+      if (step === 42) {
         if (widget.service.busy || widget.service.hasError !== true) return
         check("a refused endpoint is a local failure", widget.service.errorKind, "usage")
         check("the transport reads that as a local fault", widget.service.transport, "local")
@@ -728,17 +737,17 @@ ShellRoot {
         widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
         checkTrue("a word starting with a dash is sent", widget.panel.addWord("-Test", "", "-y"))
-        step = 42
+        step = 43
         return
       }
 
-      if (step === 42) {
+      if (step === 43) {
         if (!harness.settled() || harness.wordByText("-Test") === null) return
         var dashed = harness.wordByText("-Test")
         check("the dash word arrives unchanged", String(dashed.text), "-Test")
         check("its dash alias arrives unchanged", String(dashed.aliases), "-y")
         harness.tally()
-        step = 43
+        step = 44
         return
       }
     }

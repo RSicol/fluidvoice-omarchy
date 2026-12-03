@@ -143,7 +143,7 @@ being reachable over the network: every call goes to a loopback endpoint, and a
 non-loopback one is refused before a socket opens.
 
 The plugin runs unsandboxed in the Omarchy shell, like every plugin. Its only
-external program is `python3` running `bin/fvctl.py`, which is about 200 lines
+external program is `python3` running `bin/fvctl.py`, which is about 600 lines
 of standard-library Python in this repository.
 
 ## Tested against

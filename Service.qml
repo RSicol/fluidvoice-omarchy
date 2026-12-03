@@ -41,27 +41,23 @@ Item {
   property string notice: ""
   readonly property bool hasError: errorKind !== ""
 
-  property bool refreshing: false
-  property bool writing: false
+  // A read or write is in flight exactly while its helper process runs; these
+  // follow the process, they are never set by hand.
+  readonly property bool refreshing: wordsProcess.running
+  readonly property bool writing: writeProcess.running || _writeQueue.length > 0
   // True while an edit form is actually on screen (set by the panel). The
   // periodic re-read pauses then so the timer does not rebuild the rows under
   // the form; a manual refresh, a write's read-back and the settle re-read
   // after a write still run.
   property bool editing: false
-  property int writeSeq: 0
   property var _writeQueue: []
   property string _writeKind: ""
   property bool _refreshAfterWrite: false
 
-  readonly property bool polling: panelOpen && !editing && helperPath !== ""
+  readonly property bool polling: panelOpen && !editing
 
-  readonly property bool busy: statusProcess.running || wordsProcess.running
-    || rulesProcess.running || writeProcess.running || _writeQueue.length > 0
-  readonly property bool canAdd: !writing && !Model.limitReached(words.length, wordLimit)
-  // English on purpose: this answers the IPC status() call.
-  readonly property string statusText: statusKnown && reachable
-    ? "FluidVoice " + version + ", " + words.length + "/" + wordLimit + " custom words"
-    : (hasError ? "FluidVoice unreachable: " + errorDetail : "FluidVoice status unknown")
+  readonly property bool busy: statusProcess.running || refreshing
+    || rulesProcess.running || writing
 
   function stringSetting(name, fallback) {
     var value = settings ? settings[name] : undefined
@@ -92,10 +88,6 @@ Item {
   }
 
   function refresh() {
-    if (helperPath === "") {
-      setFailure("usage", "bin/fvctl.py is missing next to the plugin")
-      return
-    }
     if (!statusKnown || !reachable) refreshStatus()
     refreshWords()
   }
@@ -111,7 +103,6 @@ Item {
       _refreshAfterWrite = true
       return
     }
-    refreshing = true
     wordsProcess.command = helperCommand(["words", "list"])
     wordsProcess.running = true
   }
@@ -195,10 +186,8 @@ Item {
     var next = _writeQueue[0]
     _writeQueue = _writeQueue.slice(1)
     _writeKind = next.kind
-    writeSeq += 1
     writeProcess.command = helperCommand(next.args)
     writeProcess.running = true
-    writing = true
   }
 
   function addWord(text, weightText, aliasLine) {
@@ -278,7 +267,6 @@ Item {
     stdout: StdioCollector { id: wordsOut; waitForEnd: true }
     stderr: StdioCollector { id: wordsErr; waitForEnd: true }
     onExited: function(exitCode) {
-      root.refreshing = false
       root.applyProcessReply("words", wordsOut, wordsErr)
       if (root._refreshAfterWrite) {
         root._refreshAfterWrite = false
@@ -307,7 +295,6 @@ Item {
     onExited: function(exitCode) {
       var kind = root._writeKind
       root.applyProcessReply(kind, writeOut, writeErr)
-      root.writing = false
       root._writeKind = ""
       if (root._writeQueue.length === 0) settleTimer.restart()
       Qt.callLater(root.pumpWrites)

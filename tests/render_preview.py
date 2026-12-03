@@ -71,9 +71,15 @@ def main(argv):
         shutil.rmtree(directory, ignore_errors=True)
 
     output = re.sub(r"\x1b\[[0-9;]*m", "", "".join(lines))
+    if "FAIL" in output:
+        print(output[-3000:], file=sys.stderr)
+        raise SystemExit("the harness reported a failure")
+    if "saved" not in output:
+        print(output[-3000:], file=sys.stderr)
+        raise SystemExit("the harness did not save %s" % target)
     if not target.is_file():
         print(output[-3000:], file=sys.stderr)
-        raise SystemExit("the harness did not write %s" % target)
+        raise SystemExit("the harness reported a save but %s is missing" % target)
     print('{"preview": "%s", "bytes": %d}' % (target, target.stat().st_size))
     return 0
 

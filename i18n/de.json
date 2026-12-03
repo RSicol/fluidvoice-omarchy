@@ -42,15 +42,5 @@
   "rules.caseSensitive": "Groß/Klein",
   "footer.busy": "FluidVoice wird gefragt…",
   "footer.endpoint": "Endpunkt",
-  "delete.confirm": "Dieses Wort aus dem Wörterbuch von FluidVoice löschen?\n\n%1",
-  "error.connection": "Keine Antwort von FluidVoice. Läuft der Tunnel?",
-  "error.timeout": "FluidVoice hat nicht rechtzeitig geantwortet.",
-  "error.http": "FluidVoice hat die Anfrage abgelehnt.",
-  "error.parse": "Die Antwort von FluidVoice war nicht lesbar.",
-  "error.deny": "Diese Route nutzt das Plugin nicht.",
-  "error.limit": "Die Wortliste ist voll.",
-  "error.notfound": "Dieses Wort steht nicht mehr in der Liste.",
-  "error.usage": "Die Anfrage war unvollständig.",
-  "error.readback": "FluidVoice hat die Änderung nicht übernommen.",
-  "error.unknown": "Beim Zugriff auf FluidVoice ist etwas schiefgegangen."
+  "delete.confirm": "Dieses Wort aus dem Wörterbuch von FluidVoice löschen?\n\n%1"
 }

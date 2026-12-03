@@ -42,15 +42,5 @@
   "rules.caseSensitive": "case",
   "footer.busy": "Talking to FluidVoice…",
   "footer.endpoint": "Endpoint",
-  "delete.confirm": "Delete this word from FluidVoice's dictionary?\n\n%1",
-  "error.connection": "No answer from FluidVoice. Is the tunnel running?",
-  "error.timeout": "FluidVoice did not answer in time.",
-  "error.http": "FluidVoice refused the request.",
-  "error.parse": "FluidVoice's answer could not be read.",
-  "error.deny": "This plugin does not use that route.",
-  "error.limit": "The word list is full.",
-  "error.notfound": "That word is no longer in the list.",
-  "error.usage": "The request was incomplete.",
-  "error.readback": "FluidVoice did not keep the change.",
-  "error.unknown": "Something went wrong talking to FluidVoice."
+  "delete.confirm": "Delete this word from FluidVoice's dictionary?\n\n%1"
 }

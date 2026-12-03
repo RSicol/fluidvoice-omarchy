@@ -33,23 +33,6 @@ function parseReply(raw) {
   return parsed
 }
 
-// A stable key per failure, translated in the panel. Diagnostics stay raw so a
-// screenshot of the panel can be compared with the helper's own output.
-function errorKey(kind) {
-  var known = {
-    connection: "error.connection",
-    timeout: "error.timeout",
-    http: "error.http",
-    parse: "error.parse",
-    deny: "error.deny",
-    limit: "error.limit",
-    notfound: "error.notfound",
-    usage: "error.usage",
-    readback: "error.readback"
-  }
-  return known[String(kind || "")] || "error.unknown"
-}
-
 function wordList(payload) {
   var items = toArray(payload && payload.items)
   if (items.length === 0) return []
@@ -123,12 +106,6 @@ function filterWords(items, query) {
     if (wordMatches(source[i], query)) result.push(source[i])
   }
   return result
-}
-
-// The app keeps the list in its own order; the panel shows it as it arrived so
-// what the user sees is what FluidVoice has, not a local re-sorting of it.
-function sameWords(a, b) {
-  return JSON.stringify(a || []) === JSON.stringify(b || [])
 }
 
 function parseWeight(text) {
@@ -267,7 +244,6 @@ if (typeof module !== "undefined" && module.exports) {
     MAX_WEIGHT: MAX_WEIGHT,
     lastJsonLine: lastJsonLine,
     parseReply: parseReply,
-    errorKey: errorKey,
     wordList: wordList,
     toArray: toArray,
     aliasList: aliasList,
@@ -275,7 +251,6 @@ if (typeof module !== "undefined" && module.exports) {
     splitAliases: splitAliases,
     wordMatches: wordMatches,
     filterWords: filterWords,
-    sameWords: sameWords,
     parseWeight: parseWeight,
     weightText: weightText,
     validateWord: validateWord,

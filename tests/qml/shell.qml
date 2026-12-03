@@ -307,7 +307,7 @@ ShellRoot {
         var field = harness.editFieldFor("Zahnradpumpe")
         check("the form comes back with the typed word", field !== null ? String(field.text) : "missing", "Zahnradpumpe zwei")
         checkTrue("the form comes back focused", field !== null && field.focus === true)
-        checkTrue("the panel polls again with the form on screen", widget.service.polling === false)
+        checkTrue("the periodic re-read stays paused once the form is back", widget.service.polling === false)
         checkTrue("the key catcher steps aside for the form again", widget.panel.loadedContent.blocked === true)
         step = 15
         return
@@ -377,6 +377,16 @@ ShellRoot {
       }
 
       if (step === 21) {
+        // The bar host's own entry point, which the icon click does not use.
+        widget.panel.hide()
+        checkTrue("the panel closes", widget.opened === false)
+        widget.open()
+        checkTrue("the bar host opens the panel through open()", widget.opened === true)
+        step = 22
+        return
+      }
+
+      if (step === 22) {
         if (!harness.settled()) return
         checkTrue("the panel is error-free before the endpoint changes", widget.service.hasError === false)
         // A closed port must be reported as a connection failure, not hidden
@@ -384,26 +394,26 @@ ShellRoot {
         widget.settings = ({ baseUrl: "http://127.0.0.1:1", apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
         widget.service.refreshStatus()
-        step = 22
-        return
-      }
-
-      if (step === 22) {
-        if (!harness.settled() || widget.service.hasError !== true) return
-        checkTrue("an unreachable endpoint is reported", widget.service.hasError === true)
-        check("the failure is a connection failure", widget.service.errorKind, "connection")
-        checkTrue("the service does not claim the Mac is reachable", widget.service.reachable === false)
-        checkTrue("the failure names the endpoint that refused", String(widget.service.errorDetail).length > 0)
         step = 23
         return
       }
 
       if (step === 23) {
+        if (!harness.settled() || widget.service.hasError !== true) return
+        checkTrue("an unreachable endpoint is reported", widget.service.hasError === true)
+        check("the failure is a connection failure", widget.service.errorKind, "connection")
+        checkTrue("the service does not claim the Mac is reachable", widget.service.reachable === false)
+        checkTrue("the failure names the endpoint that refused", String(widget.service.errorDetail).length > 0)
+        step = 24
+        return
+      }
+
+      if (step === 24) {
         if (!harness.settled()) return
         check("the same failure is still shown, not retried away", widget.service.errorKind, "connection")
         checkTrue("nothing is being retried in the background", widget.service.busy === false)
         harness.tally()
-        step = 24
+        step = 25
         return
       }
     }

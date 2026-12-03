@@ -121,13 +121,6 @@ test("parseReply reads the last JSON line and nothing else", () => {
   assert.equal(Model.parseReply("[1,2]").kind, "parse")
 })
 
-test("error keys cover every kind the helper can print", () => {
-  for (const kind of ["connection", "timeout", "http", "parse", "deny", "limit", "notfound", "usage", "readback"]) {
-    assert.match(Model.errorKey(kind), /^error\.[a-z]+$/)
-  }
-  assert.equal(Model.errorKey("nonsense"), "error.unknown")
-})
-
 test("wordList keeps text, weight and aliases and drops junk", () => {
   const items = Model.wordList({
     items: [
@@ -254,10 +247,4 @@ test("the glyph is our own square badge and letter, drawn from the same paths as
   assert.equal(badge.length, 2)
   assert.deepEqual(boundingBox([badge[1]]), [5, 5, 19, 19])
   assert.deepEqual(boundingBox(letter), [9, 7, 18, 18])
-})
-
-test("sameWords compares the list the panel shows with the read-back", () => {
-  assert.equal(Model.sameWords([{ text: "a" }], [{ text: "a" }]), true)
-  assert.equal(Model.sameWords([{ text: "a" }], [{ text: "b" }]), false)
-  assert.equal(Model.sameWords(null, []), true)
 })

@@ -205,6 +205,7 @@ KeyboardPanel {
               Layout.preferredWidth: Style.font.display
               Layout.preferredHeight: Style.font.display
               size: Style.font.display
+              badge: true
               color: panel.accent
               opacity: fv.reachable ? 1.0 : 0.6
             }

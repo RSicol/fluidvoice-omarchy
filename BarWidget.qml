@@ -48,7 +48,7 @@ BarWidget {
   }
 
   function open() {
-    if (panelLoader.item && panelLoader.item.open) panelLoader.item.open()
+    if (panelLoader.item && panelLoader.item.show) panelLoader.item.show()
   }
 
   function close() {

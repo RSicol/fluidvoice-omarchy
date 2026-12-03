@@ -114,7 +114,10 @@ ShellRoot {
     function shown(item) {
       var node = item
       while (node !== null && node !== undefined) {
-        if (node.visible === false) return false
+        if (node.visible === false) {
+          console.log("  hidden by " + (node.objectName !== "" ? node.objectName : "an unnamed item"))
+          return false
+        }
         node = node.parent
       }
       return true

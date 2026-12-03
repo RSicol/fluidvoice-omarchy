@@ -38,6 +38,12 @@ Item {
     return cap === undefined ? implicitHeight : Math.min(implicitHeight, cap)
   }
 
+  // The real KeyboardPanel is a layer-shell popup: the Loader that declares it
+  // in BarWidget.qml stays invisible because the popup, not the Loader, is what
+  // maps on screen. Offscreen the stand-in is a plain Item, so it makes its host
+  // show it instead of inheriting the Loader's placeholder visibility.
+  onParentChanged: if (parent) parent.visible = true
+
   // Offscreen there is no popup to map; the harness shows the content in place.
   visible: open
 

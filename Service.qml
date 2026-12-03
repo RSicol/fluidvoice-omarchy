@@ -278,8 +278,10 @@ Item {
     if (kind !== "write") return
     var command = _writeCommand
     _writeKind = ""
-    _writeInFlight = false
     writeFinished(command, false)
+    // A write the helper never started is in flight until its failure has been
+    // published too, exactly like one that exited.
+    _writeInFlight = false
     Qt.callLater(pumpWrites)
   }
 

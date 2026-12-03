@@ -192,6 +192,22 @@ ShellRoot {
     }
     property bool finished: false
 
+    // Every write reply the service publishes. At that instant the reply's own
+    // message must already be in place and the queue must not already read as
+    // settled: a settled queue that has not published why a write failed is how
+    // a rejection disappears from the panel.
+    property int writeReplies: 0
+    property int repliesWhileIdle: 0
+
+    Connections {
+      target: widget.service
+      function onWriteFinished(command, ok) {
+        harness.writeReplies++
+        if (widget.service.writing !== true) harness.repliesWhileIdle++
+        if (ok !== true && widget.service.hasError !== true) harness.repliesWhileIdle++
+      }
+    }
+
     Timer {
       interval: 60
       repeat: true
@@ -965,6 +981,8 @@ ShellRoot {
         check("the first reply does not close the second form", widget.panel.editingText, "Feinwelle")
         check("the second form keeps its draft", widget.panel.draftAliases, harness.aliasDraft)
         check("the second save's own rejection is shown", widget.service.errorKind, "usage")
+        check("no write reply raced the queue's idle state", harness.repliesWhileIdle, 0)
+        checkTrue("each queued write reported its reply", harness.writeReplies >= 2)
         harness.tally()
         step = 60
         return

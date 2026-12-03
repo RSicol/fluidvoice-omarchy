@@ -10,7 +10,8 @@ Item {
 
   property color color: "white"
   property real size: 16
-  // Badge only, no outline: the F stands alone, which reads better at 12px.
+  // Draw the badge frame around the F: the panel's hero wants it, the bar does
+  // not, because the letter alone reads better at 12px.
   property bool badge: false
 
   implicitWidth: size

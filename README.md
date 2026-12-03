@@ -121,7 +121,8 @@ client, nothing more:
   endpoint - a non-loopback endpoint is refused in code, not just discouraged.
   No cloud, no telemetry.
 - It sends `Host: 127.0.0.1:<apiPort>` explicitly, no `Origin` header, follows
-  no redirect, uses no proxy, and caps every answer at 1 MiB with a 3 s timeout.
+  no redirect, uses no proxy, and caps every answer at 1 MiB with a 3 s timeout
+  (2 s for the health probe).
 - It may call **three routes**: `GET /v1/health`, `GET|POST
   /v1/dictionary/custom-words`, `GET /v1/dictionary/replacements`.
 - Everything else is refused in code before a socket opens - `/v1/history` and
@@ -133,7 +134,7 @@ client, nothing more:
   (tooltips, the confirmation dialog) is stripped of markup first.
 - Deleting a word rewrites the whole list, so it always asks first. Adding
   defaults to FluidVoice's `append`; `replace` is used only for a delete or a
-  rename, always with the full remaining list and an immediate read-back.
+  rename, always with the whole list and an immediate read-back.
 - Writing replacements is not implemented: FluidVoice keeps their ids because
   the pronunciation profiles point at them, and a rewrite that loses an id
   orphans a learned profile.

@@ -746,8 +746,36 @@ ShellRoot {
         var dashed = harness.wordByText("-Test")
         check("the dash word arrives unchanged", String(dashed.text), "-Test")
         check("its dash alias arrives unchanged", String(dashed.aliases), "-y")
-        harness.tally()
+        // Editing another field must not round the stored weight down.
+        checkTrue("a word with three decimals is added", widget.panel.addWord("Feinwelle", "1.333", ""))
         step = 44
+        return
+      }
+
+      if (step === 44) {
+        if (!harness.settled() || harness.wordByText("Feinwelle") === null) return
+        var fine = harness.wordByText("Feinwelle")
+        check("the read-back keeps three decimals", String(fine.weight), "1.333")
+        widget.panel.beginEdit(fine)
+        step = 45
+        return
+      }
+
+      if (step === 45) {
+        check("the edit form starts from the stored weight", widget.panel.draftWeight, "1.333")
+        widget.panel.draftAliases = "fein welle"
+        checkTrue("the alias-only edit is accepted", widget.panel.saveEdit())
+        step = 46
+        return
+      }
+
+      if (step === 46) {
+        if (!harness.settled()) return
+        var fine = harness.wordByText("Feinwelle")
+        check("the alias-only edit keeps the stored weight", fine ? String(fine.weight) : "missing", "1.333")
+        check("the alias-only edit lands", fine ? String(fine.aliases) : "missing", "fein welle")
+        harness.tally()
+        step = 47
         return
       }
     }

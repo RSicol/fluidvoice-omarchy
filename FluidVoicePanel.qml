@@ -100,7 +100,7 @@ KeyboardPanel {
   function beginEdit(row) {
     if (!row) return
     draftWord = String(row.text || "")
-    draftWeight = Model.weightText(row.weight)
+    draftWeight = Model.weightDraft(row.weight)
     draftAliases = Model.aliasText(row.aliases)
     editingText = String(row.text || "")
   }

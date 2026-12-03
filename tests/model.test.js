@@ -178,6 +178,13 @@ test("weights are validated the same way the helper does it", () => {
   assert.equal(Model.parseWeight("1e3").reason, "weight.invalid")
   assert.equal(Model.weightText(1.333), "1.33")
   assert.equal(Model.weightText(null), "")
+  // The edit form starts from the stored value, not from the rounded label.
+  assert.equal(Model.weightDraft(1.333), "1.333")
+  assert.equal(Model.weightDraft(1), "1")
+  assert.equal(Model.weightDraft(1.5), "1.5")
+  assert.equal(Model.weightDraft(0.1 + 0.2), "0.3")
+  assert.equal(Model.weightDraft(null), "")
+  assert.equal(Model.parseWeight(Model.weightDraft(1.333)).value, 1.333)
 })
 
 test("validateWord rejects empty, long and duplicate words", () => {
@@ -207,7 +214,6 @@ test("replacements are filtered by trigger and replacement", () => {
   assert.equal(Model.filterRules(rules, "kubergr").length, 1)
   assert.equal(Model.filterRules(rules, "ansible").length, 1)
   assert.equal(Model.filterRules(rules, "zahnrad").length, 0)
-  assert.equal(Model.ruleTriggers(rules[0]), "kubegruen")
 })
 
 test("plain() neutralizes markup before it reaches a shared text sink", () => {

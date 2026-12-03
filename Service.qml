@@ -149,8 +149,10 @@ Item {
   }
 
   // Failures that are about the way to FluidVoice itself rather than about one
-  // route: a reply on any route heals them, so a recovered tunnel does not leave
-  // a stale "connection refused" on screen.
+  // route: a successful status, words or write reply heals them, so a recovered
+  // tunnel does not leave a stale "connection refused" on screen. A rules reply
+  // deliberately does not touch the transport, so an optional read cannot colour
+  // it.
   function transportWide(kind) {
     return kind === "connection" || kind === "timeout" || kind === "helper"
   }

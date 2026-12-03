@@ -127,6 +127,16 @@ function weightText(value) {
   return String(Math.round(number * 100) / 100)
 }
 
+// The value the edit form starts with: the stored weight itself, so saving a
+// change to another field cannot round 1.333 down to 1.33. Float noise is
+// dropped by keeping twelve significant digits.
+function weightDraft(value) {
+  if (value === null || value === undefined) return ""
+  var number = Number(value)
+  if (!isFinite(number)) return ""
+  return String(Number(number.toPrecision(12)))
+}
+
 // Validate a new or edited word before the helper is asked to write it.
 // `currentText` is the word being edited, so it does not collide with itself.
 function validateWord(text, items, currentText) {
@@ -185,10 +195,6 @@ function ruleList(payload) {
     })
   }
   return result
-}
-
-function ruleTriggers(rule) {
-  return aliasText(rule && rule.triggers)
 }
 
 function ruleMatches(rule, query) {
@@ -253,12 +259,12 @@ if (typeof module !== "undefined" && module.exports) {
     filterWords: filterWords,
     parseWeight: parseWeight,
     weightText: weightText,
+    weightDraft: weightDraft,
     validateWord: validateWord,
     limitReached: limitReached,
     counterText: counterText,
     canSubmitWord: canSubmitWord,
     ruleList: ruleList,
-    ruleTriggers: ruleTriggers,
     ruleMatches: ruleMatches,
     filterRules: filterRules,
     plain: plain,

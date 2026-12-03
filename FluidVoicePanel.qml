@@ -83,10 +83,10 @@ KeyboardPanel {
 
   function beginEdit(row) {
     if (!row) return
-    editingText = String(row.text || "")
     draftWord = Model.plain(row.text)
     draftWeight = Model.weightText(row.weight)
     draftAliases = Model.aliasText(row.aliases)
+    editingText = String(row.text || "")
   }
 
   function cancelEdit() {
@@ -381,12 +381,22 @@ KeyboardPanel {
                     Layout.fillWidth: true
                     spacing: Style.space(4)
 
-                    onVisibleChanged: if (visible) Qt.callLater(function() { editField.forceActiveFocus() })
+                    // The form is filled from the panel's draft, never from the
+                    // row, so it shows what will be saved and comes back focused
+                    // when a read-back re-creates the rows.
+                    function syncEditForm() {
+                      editField.text = panel.draftWord
+                      editWeightField.text = panel.draftWeight
+                      editAliasField.text = panel.draftAliases
+                      editField.forceActiveFocus()
+                    }
+
+                    onVisibleChanged: if (visible) Qt.callLater(function() { editColumn.syncEditForm() })
+                    Component.onCompleted: if (visible) Qt.callLater(function() { editColumn.syncEditForm() })
 
                     TextField {
                       id: editField
                       Layout.fillWidth: true
-                      text: panel.draftWord
                       onTextChanged: panel.draftWord = text
                       foreground: panel.foreground
                       placeholderText: strings.t("field.word", "Word")
@@ -400,8 +410,8 @@ KeyboardPanel {
                       spacing: Style.space(6)
 
                       TextField {
+                        id: editWeightField
                         Layout.preferredWidth: Style.space(90)
-                        text: panel.draftWeight
                         onTextChanged: panel.draftWeight = text
                         foreground: panel.foreground
                         placeholderText: strings.t("field.weight", "Weight")
@@ -411,8 +421,8 @@ KeyboardPanel {
                       }
 
                       TextField {
+                        id: editAliasField
                         Layout.fillWidth: true
-                        text: panel.draftAliases
                         onTextChanged: panel.draftAliases = text
                         foreground: panel.foreground
                         placeholderText: strings.t("field.aliases", "Aliases, comma separated")

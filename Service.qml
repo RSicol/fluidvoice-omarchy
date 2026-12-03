@@ -33,6 +33,11 @@ Item {
   property var words: []
   property int wordLimit: Model.WORD_LIMIT
   property var rules: []
+  // The replacements are an optional route the app may not serve, so their
+  // outcome lives next to the words channel instead of inside it: a 404 here
+  // must not colour the words list, the panel's error line or the bar.
+  property bool rulesFailed: false
+  property string rulesError: ""
 
   // Failure and progress reporting. errorKind is a stable token the panel
   // translates; errorDetail is the helper's own sentence, kept verbatim so a
@@ -131,32 +136,47 @@ Item {
     rulesProcess.running = true
   }
 
-  function isTransport(kind) {
-    return kind === "connection" || kind === "timeout" || kind === "http"
-      || kind === "parse" || kind === "helper"
+  // What a failure kind says about the way to FluidVoice: "" when it says
+  // nothing about it (a write result or a local validation), otherwise the
+  // state the bar and the panel show.
+  function transportFor(kind) {
+    if (kind === "connection" || kind === "timeout") return kind
+    if (kind === "http") return "http"
+    if (kind === "parse") return "parse"
+    if (kind === "helper") return "helper"
+    if (kind === "usage" || kind === "deny") return "local"
+    return ""
   }
 
   function setConnected() {
     transport = "connected"
     transportDetail = ""
-    if (_messageSticky && !isTransport(errorKind)) return
+    if (_messageSticky && transportFor(errorKind) === "") return
     _messageSticky = false
     errorKind = ""
     errorDetail = ""
     notice = ""
   }
 
+  // The transient message of the last call or validation, with no statement
+  // about the transport.
+  function setMessage(kind, detail) {
+    _messageSticky = false
+    notice = ""
+    errorKind = String(kind || "unknown")
+    errorDetail = String(detail || "")
+  }
+
+  // A failure of the call itself: it also says something about the way to
+  // FluidVoice when the kind is a transport or configuration one.
   function setFailure(kind, detail) {
     var name = String(kind || "unknown")
-    if (isTransport(name)) {
-      transport = name
+    var state = transportFor(name)
+    if (state !== "") {
+      transport = state
       transportDetail = String(detail || "")
-    } else {
-      _messageSticky = false
-      notice = ""
     }
-    errorKind = name
-    errorDetail = String(detail || "")
+    setMessage(name, detail)
   }
 
   function clearMessages() {
@@ -169,8 +189,19 @@ Item {
   // Apply one helper reply. `kind` says which list the reply carries.
   function applyReply(kind, payload) {
     if (!payload || payload.ok !== true) {
+      if (kind === "rules") {
+        rulesFailed = true
+        rulesError = String(payload && payload.error !== undefined && payload.error !== null ? payload.error : "")
+        return false
+      }
       setFailure(payload && payload.kind, payload && payload.error)
       return false
+    }
+    if (kind === "rules") {
+      rulesFailed = false
+      rulesError = ""
+      rules = Model.ruleList(payload)
+      return true
     }
     setConnected()
     if (kind === "status" && payload.version !== undefined && payload.version !== null) {
@@ -178,11 +209,7 @@ Item {
     }
     if (payload.limit !== undefined && payload.limit !== null) wordLimit = Number(payload.limit)
     if (payload.items !== undefined && payload.items !== null) {
-      if (kind === "rules") {
-        rules = Model.ruleList(payload)
-      } else if (kind !== "status") {
-        words = Model.wordList(payload)
-      }
+      if (kind !== "status") words = Model.wordList(payload)
     }
     if (!_messageSticky) notice = payload.warning !== undefined && payload.warning !== null ? String(payload.warning) : ""
     return true
@@ -196,7 +223,13 @@ Item {
     var payload = Model.parseReply(raw)
     if (payload.parsed === false) {
       var stderr = String(err.text === undefined || err.text === null ? "" : err.text).trim()
-      setFailure("helper", stderr !== "" ? stderr : payload.error)
+      var detail = stderr !== "" ? stderr : payload.error
+      if (kind === "rules") {
+        rulesFailed = true
+        rulesError = String(detail)
+        return false
+      }
+      setFailure("helper", detail)
       return false
     }
     return applyReply(kind, payload)
@@ -238,7 +271,7 @@ Item {
   function addWord(text, weightText, aliasLine) {
     var weight = Model.parseWeight(weightText)
     if (!weight.ok) {
-      setFailure("usage", weight.reason)
+      setMessage("usage", weight.reason)
       return false
     }
     var args = ["words", "add", "--text", text]
@@ -253,7 +286,7 @@ Item {
   function updateWord(text, newText, weightText, aliasLine) {
     var weight = Model.parseWeight(weightText)
     if (!weight.ok) {
-      setFailure("usage", weight.reason)
+      setMessage("usage", weight.reason)
       return false
     }
     var args = ["words", "update", "--text", text]

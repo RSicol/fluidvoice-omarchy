@@ -112,7 +112,7 @@ KeyboardPanel {
   function saveEdit() {
     var checked = Model.validateWord(draftWord, fv.words, editingText)
     if (!checked.ok) {
-      fv.setFailure("usage", checked.reason)
+      fv.setMessage("usage", checked.reason)
       return false
     }
     var current = editingText
@@ -124,7 +124,7 @@ KeyboardPanel {
   function addWord(text, weight, aliases) {
     var checked = Model.canSubmitWord(text, fv.words, "", fv.words.length, fv.wordLimit)
     if (!checked.ok) {
-      fv.setFailure("usage", checked.reason)
+      fv.setMessage("usage", checked.reason)
       return false
     }
     return fv.addWord(checked.value, weight, aliases)
@@ -592,7 +592,18 @@ KeyboardPanel {
 
             Text {
               textFormat: Text.PlainText
-              visible: panel.filteredRules.length === 0
+              visible: fv.rulesFailed
+              width: parent.width
+              text: strings.t("rules.failed", "The replacements could not be read from FluidVoice: %1").arg(readable(fv.rulesError))
+              color: Commons.Color.urgent
+              font.family: panel.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              visible: panel.filteredRules.length === 0 && !fv.rulesFailed
               width: parent.width
               text: fv.rules.length === 0
                 ? strings.t("rules.empty", "No replacements yet.")

@@ -5,6 +5,7 @@
   "bar.unchecked": "noch nicht geprüft",
   "bar.refused": "antwortet, lehnt die Anfrage aber ab",
   "bar.checkPort": "Endpunkt und Port prüfen",
+  "bar.fault": "lokales Problem",
   "panel.title": "FluidVoice",
   "state.connected": "verbunden",
   "state.connecting": "FluidVoice wird gefragt…",
@@ -43,6 +44,7 @@
   "rules.empty": "Noch keine Ersetzungen.",
   "rules.noMatch": "Keine Ersetzung passt zur Suche.",
   "rules.caseSensitive": "Groß/Klein",
+  "rules.failed": "Die Ersetzungen konnten nicht von FluidVoice gelesen werden: %1",
   "footer.busy": "FluidVoice wird gefragt…",
   "footer.endpoint": "Endpunkt",
   "delete.confirm": "Dieses Wort aus dem Wörterbuch von FluidVoice löschen?\n\n%1"

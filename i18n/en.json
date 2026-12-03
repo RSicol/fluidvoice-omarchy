@@ -5,6 +5,7 @@
   "bar.unchecked": "not checked yet",
   "bar.refused": "answers, but refuses the request",
   "bar.checkPort": "check the endpoint and the port",
+  "bar.fault": "local problem",
   "panel.title": "FluidVoice",
   "state.connected": "connected",
   "state.connecting": "Talking to FluidVoice…",
@@ -43,6 +44,7 @@
   "rules.empty": "No replacements yet.",
   "rules.noMatch": "No replacement matches the search.",
   "rules.caseSensitive": "case",
+  "rules.failed": "The replacements could not be read from FluidVoice: %1",
   "footer.busy": "Talking to FluidVoice…",
   "footer.endpoint": "Endpoint",
   "delete.confirm": "Delete this word from FluidVoice's dictionary?\n\n%1"

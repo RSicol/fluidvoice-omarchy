@@ -24,10 +24,11 @@ BarWidget {
   readonly property bool statusKnown: service ? service.statusKnown === true : false
   readonly property bool connected: service ? service.transport === "connected" : false
   // Only no answer at all is unreachable. An answer - even a refusal - proves
-  // the Mac is there, and a local helper failure is neither.
+  // the Mac is there, and a local problem (a helper that cannot run, a wrong
+  // endpoint, an argument it rejects) is neither.
   readonly property bool unreachable: service ? (service.transport === "connection" || service.transport === "timeout") : false
   readonly property bool refused: service ? service.transport === "http" : false
-  readonly property bool helperFault: service ? service.transport === "helper" : false
+  readonly property bool fault: service ? (service.transport === "helper" || service.transport === "local") : false
   readonly property string transportDetail: service ? Model.plain(service.transportDetail) : ""
   readonly property string version: service ? Model.plain(service.version) : ""
 
@@ -42,7 +43,7 @@ BarWidget {
   readonly property string tooltip: {
     var name = Model.plain(strings.t("bar.tooltip", "FluidVoice dictionary"))
     if (!service) return name
-    if (root.helperFault) return root.transportDetail === "" ? name : name + " - " + root.transportDetail
+    if (root.fault) return name + " - " + Model.plain(strings.t("bar.fault", "local problem")) + (root.transportDetail === "" ? "" : ": " + root.transportDetail)
     if (!root.statusKnown) return name + " - " + Model.plain(strings.t("bar.unchecked", "not checked yet"))
     if (root.connected) return name + " - " + Model.plain(strings.t("bar.connected", "connected")) + (root.version === "" ? "" : " " + root.version)
     if (root.refused) return name + " - " + Model.plain(strings.t("bar.refused", "answers, but refuses the request")) + (root.transportDetail === "" ? "" : ": " + root.transportDetail) + " - " + Model.plain(strings.t("bar.checkPort", "check the endpoint and the port"))

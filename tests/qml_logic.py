@@ -68,12 +68,18 @@ def main(argv):
     fake = load_fake()
     server, _thread, state = fake.serve()
     endpoint = "http://127.0.0.1:%d" % server.server_address[1]
+    # The same dictionary and request log, but without the optional
+    # replacements route: the run that proves a 404 there does not colour the
+    # words state.
+    no_rules, _thread, _same_state = fake.serve(refuse_rules=True, state=state)
+    no_rules_endpoint = "http://127.0.0.1:%d" % no_rules.server_address[1]
 
     # Offscreen: this checks decisions, not pixels, and runs the same on a build
     # machine. Clearing the display keys keeps GTK's platform theme out of it.
     env = dict(os.environ,
                QT_QPA_PLATFORM="offscreen",
-               FLUIDVOICE_TEST_ENDPOINT=endpoint)
+               FLUIDVOICE_TEST_ENDPOINT=endpoint,
+               FLUIDVOICE_TEST_ENDPOINT_NO_RULES=no_rules_endpoint)
     for key in ("WAYLAND_DISPLAY", "DISPLAY", "QT_QPA_PLATFORMTHEME"):
         env.pop(key, None)
 
@@ -103,6 +109,8 @@ def main(argv):
     finally:
         server.shutdown()
         server.server_close()
+        no_rules.shutdown()
+        no_rules.server_close()
         if keep:
             print("harness kept at %s" % harness)
         else:
@@ -122,15 +130,23 @@ def main(argv):
         print(output[-4000:], file=sys.stderr)
         raise SystemExit("the harness did not finish")
 
-    # A delete must never have touched a private route, and the fake is the one
-    # that can prove it: it recorded every route the helper asked for.
-    paths = {path for _method, path in state.requests}
-    allowed = {"/v1/health", "/v1/dictionary/custom-words", "/v1/dictionary/replacements"}
-    unexpected = paths - allowed
+    # The route allowlist is checked with the method, so a write to a read-only
+    # route cannot hide behind a path that is allowed for GET.
+    allowed = {
+        ("GET", "/v1/health"),
+        ("GET", "/v1/dictionary/custom-words"),
+        ("POST", "/v1/dictionary/custom-words"),
+        ("GET", "/v1/dictionary/replacements"),
+    }
+    requests = list(state.requests)
+    unexpected = {request for request in requests if request not in allowed}
     if unexpected:
         raise SystemExit("the plugin called routes it must not use: %s" % sorted(unexpected))
+    if ("POST", "/v1/dictionary/replacements") in requests:
+        raise SystemExit("phase 1 reads replacements only, but the plugin wrote them")
 
-    print('{"qml_checks": %d, "failed": 0, "routes": %d}' % (len(checks), len(paths)))
+    print('{"qml_checks": %d, "failed": 0, "routes": %d}'
+          % (len(checks), len({path for _method, path in requests})))
     return 0
 
 

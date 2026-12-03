@@ -10,8 +10,9 @@ the endpoint is configurable.
 
 *The screenshot is `tests/render_preview.py` rendering this plugin's own QML
 against `tools/fake-fluidvoice.py` at an earlier commit, so it is illustrative of
-the layout and the states, not someone's dictionary; the panel's hero glyph now
-also draws its badge frame. Words shown are invented.*
+the layout and the states (its Replacements counter predates the read at panel
+open), not someone's dictionary; the panel's hero glyph now also draws its badge
+frame. Words shown are invented.*
 
 ## What it does
 

@@ -103,10 +103,38 @@ class ReadOnlyContract(HelperCase):
         self.assertFalse(payload["ok"])
         self.assertIn("Host", payload["error"])
 
-    def test_host_header_follows_the_configured_api_port(self):
-        code, payload = self.run_helper("--host-header", "127.0.0.1:%d" % self.server.api_port, "status")
+
+class HostHeaderFromApiPort(unittest.TestCase):
+    """Without --host-header the Host header comes from --api-port."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server, cls.thread, _state = fake.serve(api_port=8787)
+        cls.endpoint = "http://127.0.0.1:%d" % cls.server.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+
+    def run_helper(self, *args):
+        completed = subprocess.run(
+            [sys.executable, FVCTL, "--endpoint", self.endpoint] + list(args),
+            capture_output=True, text=True, timeout=20)
+        self.assertEqual(completed.stdout.count("\n"), 1, completed.stdout)
+        return completed.returncode, json.loads(completed.stdout)
+
+    def test_api_port_alone_builds_the_host_header(self):
+        code, payload = self.run_helper("--api-port", "8787", "status")
         self.assertEqual(code, 0)
         self.assertTrue(payload["ok"])
+        self.assertEqual(payload["version"], "1.6.13")
+
+    def test_the_default_port_does_not_answer_that_fake(self):
+        code, payload = self.run_helper("status")
+        self.assertEqual(code, 4)
+        self.assertEqual(payload["kind"], "http")
 
 
 class DenyList(HelperCase):

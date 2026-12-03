@@ -80,7 +80,9 @@ KeyboardPanel {
     fv.setOpen(open)
     if (open) {
       panel.resetSearch()
-      if (tab === "rules") fv.refreshRules()
+      // The Replacements counter has to be right from the first render, so the
+      // list is read on every open, not only when that tab is selected.
+      fv.refreshRules()
       Qt.callLater(function() {
         if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
       })

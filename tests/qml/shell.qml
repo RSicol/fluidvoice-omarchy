@@ -25,6 +25,7 @@ ShellRoot {
     property int failures: 0
     property int step: 0
     property var rowsBefore: null
+    property var rulesBefore: null
     property string endpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT") || ""
 
     function check(name, got, want) {
@@ -265,9 +266,16 @@ ShellRoot {
         var dialog = harness.deleteDialog()
         if (!harness.settled() || dialog === null) return
         check("the local validation rejects a duplicate", widget.panel.addWord("Zahnradpumpe", "", "") === false, true)
+        // The confirmation neutralises what FluidVoice stores before showing it.
+        widget.panel.askDelete("Kuber<gruen>\nZahnrad")
+        checkTrue("the confirmation drops markup", String(dialog.message).indexOf("<") < 0 && String(dialog.message).indexOf(">") < 0)
+        checkTrue("the neutralised word is still named", String(dialog.message).indexOf("Kubergruen Zahnrad") >= 0)
+        widget.panel.deleteTarget = ""
+        checkTrue("cancelling closes the dialog", dialog.opened === false)
         widget.panel.askDelete("Ansible")
         check("delete asks before writing", widget.panel.deleteTarget, "Ansible")
         checkTrue("the confirmation is shown", dialog.opened === true)
+        check("the confirmation names the word", String(dialog.message).indexOf("Ansible") >= 0, true)
         check("nothing was deleted yet", harness.wordByText("Ansible") !== null, true)
         dialog.confirmed()
         check("confirming closes the dialog", widget.panel.deleteTarget, "")
@@ -300,14 +308,15 @@ ShellRoot {
 
       if (step === 10) {
         if (!harness.settled()) return
+        harness.rulesBefore = widget.service.rules
         widget.panel.refresh()
-        checkTrue("a manual refresh re-reads the visible Replacements", widget.service.busy === true)
         step = 11
         return
       }
 
       if (step === 11) {
         if (!harness.settled()) return
+        checkTrue("a manual refresh re-reads the visible Replacements", widget.service.rules !== harness.rulesBefore)
         var panel = widget.panel
         panel.tab = "words"
         panel.beginEdit(harness.wordByText("Zahnradpumpe"))

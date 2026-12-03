@@ -28,6 +28,7 @@ ShellRoot {
     property var rulesBefore: null
     property string wordsBefore: ""
     property string draftBefore: ""
+    property string aliasDraft: ""
     property string endpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT") || ""
     property string noRulesEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_RULES") || ""
     property string noWordsEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_WORDS") || ""
@@ -886,8 +887,25 @@ ShellRoot {
         check("the confirmation still asks", widget.panel.deleteTarget, "Neuewelle")
         checkTrue("a read-back does not take the caret behind the dialog", harness.editFieldFor("Feinwelle").focus !== true)
         widget.panel.deleteTarget = ""
-        harness.tally()
+        // A rejected edit must keep the draft on screen like the add form does.
+        var many = []
+        for (var i = 0; i < 33; i++) many.push("alias" + i)
+        harness.aliasDraft = many.join(", ")
+        widget.panel.draftAliases = harness.aliasDraft
+        checkTrue("the save with too many aliases is sent", widget.panel.saveEdit())
+        check("the form stays open until the reply", widget.panel.editingText, "Feinwelle")
         step = 56
+        return
+      }
+
+      if (step === 56) {
+        if (!harness.settled()) return
+        check("the rejected edit keeps the form open", widget.panel.editingText, "Feinwelle")
+        check("the rejected edit keeps the typed aliases", widget.panel.draftAliases, harness.aliasDraft)
+        check("the rejection is a local failure", widget.service.errorKind, "usage")
+        checkTrue("the rejection says what the helper refused", String(widget.service.errorDetail).indexOf("32 aliases") >= 0)
+        harness.tally()
+        step = 57
         return
       }
     }

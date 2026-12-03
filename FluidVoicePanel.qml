@@ -136,9 +136,7 @@ KeyboardPanel {
       return false
     }
     var current = editingText
-    if (!fv.updateWord(current, checked.value, draftWeight, draftAliases)) return false
-    editingText = ""
-    return true
+    return fv.updateWord(current, checked.value, draftWeight, draftAliases)
   }
 
   function addWord(text, weight, aliases) {
@@ -179,6 +177,16 @@ KeyboardPanel {
     settings: panel.settings
     pluginDir: panel.pluginDir
     editing: panel.formOpen
+  }
+
+  Connections {
+    // The form closes when the editor's own write is confirmed, so a rejected
+    // edit keeps the word, weight and aliases the user typed on screen.
+    target: fv
+    function onWriteFinished(command, ok) {
+      if (command !== "words update" || !ok) return
+      if (panel.editingText !== "") panel.editingText = ""
+    }
   }
 
   content: Component {

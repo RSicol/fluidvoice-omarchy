@@ -26,8 +26,10 @@ ShellRoot {
     property int step: 0
     property var rowsBefore: null
     property var rulesBefore: null
+    property string wordsBefore: ""
     property string endpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT") || ""
     property string noRulesEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_RULES") || ""
+    property string noWordsEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_WORDS") || ""
 
     function check(name, got, want) {
       if (String(got) === String(want)) {
@@ -128,6 +130,13 @@ ShellRoot {
     function searchField() {
       return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
         return item.text !== undefined && item.placeholderText !== undefined
+      })
+    }
+
+    // An item the panel marks with an objectName, e.g. the Replacements hint.
+    function namedItem(name) {
+      return findChild(widget.panel ? widget.panel.loadedContent : null, function(item) {
+        return item.objectName === name
       })
     }
 
@@ -298,7 +307,6 @@ ShellRoot {
         if (!harness.settled() || service.rules.length !== 2) return
         check("both replacements arrived", service.rules.length, 2)
         check("a replacement keeps its id", String(service.rules[0].id || "").length > 0, true)
-        checkTrue("the Replacements tab has a route to read", harness.noRulesEndpoint !== "")
         // Every switch back to the tab re-reads the list, not only the first.
         widget.panel.tab = "words"
         widget.panel.tab = "rules"
@@ -309,31 +317,42 @@ ShellRoot {
 
       if (step === 10) {
         // A route FluidVoice does not serve must stay on the Replacements tab.
+        // Only that one read is in flight, so the outcome cannot depend on which
+        // other reply lands first.
         if (!harness.settled()) return
+        harness.wordsBefore = harness.wordsText()
         widget.settings = ({ baseUrl: harness.noRulesEndpoint, apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
-        widget.panel.refresh()
+        harness.searchField().text = "xyz"
+        widget.service.refreshRules()
         step = 11
         return
       }
 
       if (step === 11) {
         if (!harness.settled() || widget.service.rulesFailed !== true) return
-        checkTrue("a refused replacements route is reported by the list itself", widget.service.rulesFailed === true)
-        checkTrue("the failure says why", String(widget.service.rulesError).length > 0)
-        check("a refused replacements route leaves the words list alone", harness.wordsText(), "Kubergruen klein,Zahnradpumpe,Ritzelwelle")
+        var hint = harness.namedItem("rulesFailedHint")
+        var empty = harness.namedItem("rulesEmptyState")
+        var failedPrefix = strings.t("rules.failed", "").split("%1")[0].trim()
+        checkTrue("the Replacements tab says the list could not be read", hint !== null && hint.visible === true)
+        checkTrue("the hint is the catalogue sentence", failedPrefix !== "" && hint !== null && String(hint.text).indexOf(failedPrefix) >= 0)
+        checkTrue("the hint names the reason", hint !== null && String(hint.text).length > failedPrefix.length)
+        checkTrue("the tab does not claim the list is empty", empty !== null && empty.visible === false)
+        check("the refused optional read leaves the transport alone", widget.service.transport, "connected")
         checkTrue("it leaves the panel error line empty", widget.service.hasError === false)
-        checkTrue("it leaves the bar connected", widget.connected === true)
-        check("it leaves the transport alone", widget.service.transport, "connected")
+        check("it leaves the words list untouched", harness.wordsText(), harness.wordsBefore)
+        check("it leaves the replacements list in place", widget.service.rules.length, 2)
+        // A rules read that works again must not claim to have repaired the words.
         widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
-        widget.panel.refresh()
+        widget.service.refreshRules()
         step = 12
         return
       }
 
       if (step === 12) {
         if (!harness.settled() || widget.service.rulesFailed !== false) return
+        harness.searchField().text = ""
         check("the served route fills the list again", widget.service.rules.length, 2)
         harness.rulesBefore = widget.service.rules
         widget.panel.refresh()
@@ -652,15 +671,37 @@ ShellRoot {
         check("a failed add keeps its word in the form", add.length === 3 ? String(add[0].text) : "missing", "Kegelrad")
         check("a failed add keeps its weight in the form", add.length === 3 ? String(add[1].text) : "missing", "1.2")
         checkTrue("the add failure keeps its message", widget.service.errorKind === "helper")
-        // A permanently failing local configuration has an answer of its own.
-        widget.settings = ({ baseUrl: "http://100.66.1.2:47733", apiPort: 47733 })
+        // The converse: a failed words read must survive a rules read that works.
+        widget.settings = ({ baseUrl: harness.noWordsEndpoint, apiPort: 47733 })
         if (widget.panel) widget.panel.settings = widget.settings
-        widget.service.refreshStatus()
+        widget.service.refreshWords()
         step = 38
         return
       }
 
       if (step === 38) {
+        if (!harness.settled() || widget.service.hasError !== true) return
+        check("a refused words route is an HTTP failure", widget.service.errorKind, "http")
+        check("it sets the transport", widget.service.transport, "http")
+        widget.service.refreshRules()
+        step = 39
+        return
+      }
+
+      if (step === 39) {
+        if (!harness.settled() || widget.service.rulesFailed !== false) return
+        check("the replacements read succeeded here", widget.service.rules.length, 2)
+        checkTrue("a good rules read does not clear the words error", widget.service.hasError === true)
+        check("it does not clear the transport either", widget.service.transport, "http")
+        // A permanently failing local configuration has an answer of its own.
+        widget.settings = ({ baseUrl: "http://100.66.1.2:47733", apiPort: 47733 })
+        if (widget.panel) widget.panel.settings = widget.settings
+        widget.service.refreshStatus()
+        step = 40
+        return
+      }
+
+      if (step === 40) {
         if (widget.service.busy || widget.service.hasError !== true) return
         check("a refused endpoint is a local failure", widget.service.errorKind, "usage")
         check("the transport reads that as a local fault", widget.service.transport, "local")
@@ -672,7 +713,7 @@ ShellRoot {
         checkTrue("the tooltip names the local problem", faultText !== "" && widget.tooltip.indexOf(faultText) >= 0)
         checkTrue("the tooltip is not the not-checked placeholder", uncheckedText !== "" && widget.tooltip.indexOf(uncheckedText) < 0)
         harness.tally()
-        step = 39
+        step = 41
         return
       }
     }

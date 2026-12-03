@@ -68,18 +68,22 @@ def main(argv):
     fake = load_fake()
     server, _thread, state = fake.serve()
     endpoint = "http://127.0.0.1:%d" % server.server_address[1]
-    # The same dictionary and request log, but without the optional
-    # replacements route: the run that proves a 404 there does not colour the
-    # words state.
-    no_rules, _thread, _same_state = fake.serve(refuse_rules=True, state=state)
+    # The same dictionary and request log with one route refused each: the runs
+    # that prove a failed optional read and a failed required read stay apart.
+    no_rules, _thread, _same_state = fake.serve(
+        refuse_routes=("/v1/dictionary/replacements",), state=state)
     no_rules_endpoint = "http://127.0.0.1:%d" % no_rules.server_address[1]
+    no_words, _thread, _same_state = fake.serve(
+        refuse_routes=("/v1/dictionary/custom-words",), state=state)
+    no_words_endpoint = "http://127.0.0.1:%d" % no_words.server_address[1]
 
     # Offscreen: this checks decisions, not pixels, and runs the same on a build
     # machine. Clearing the display keys keeps GTK's platform theme out of it.
     env = dict(os.environ,
                QT_QPA_PLATFORM="offscreen",
                FLUIDVOICE_TEST_ENDPOINT=endpoint,
-               FLUIDVOICE_TEST_ENDPOINT_NO_RULES=no_rules_endpoint)
+               FLUIDVOICE_TEST_ENDPOINT_NO_RULES=no_rules_endpoint,
+               FLUIDVOICE_TEST_ENDPOINT_NO_WORDS=no_words_endpoint)
     for key in ("WAYLAND_DISPLAY", "DISPLAY", "QT_QPA_PLATFORMTHEME"):
         env.pop(key, None)
 
@@ -111,6 +115,8 @@ def main(argv):
         server.server_close()
         no_rules.shutdown()
         no_rules.server_close()
+        no_words.shutdown()
+        no_words.server_close()
         if keep:
             print("harness kept at %s" % harness)
         else:

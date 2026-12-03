@@ -239,7 +239,13 @@ Item {
   // without ever emitting started(), so that is where a helper that cannot be
   // run is reported instead of leaving the panel waiting for a reply.
   function processDidNotStart(kind) {
-    setFailure("helper", "could not run " + pythonBin + " - check the python setting")
+    var detail = "could not run " + pythonBin + " - check the python setting"
+    if (kind === "rules") {
+      rulesFailed = true
+      rulesError = detail
+      return
+    }
+    setFailure("helper", detail)
     if (kind !== "write") return
     _messageSticky = true
     var command = _writeCommand

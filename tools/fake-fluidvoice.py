@@ -270,6 +270,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self, method, path):
         state = self.server.state
+        if path in self.server.refuse_routes:
+            return self.reply(404, {"error": "Route not found."})
         if path == "/v1/health":
             return self.reply(200, {"status": "ok", "version": "1.6.13"})
         if path == "/v1/history":
@@ -293,8 +295,6 @@ class Handler(BaseHTTPRequestHandler):
                 items = state.word_list()
             return self.reply(200, {"count": len(items), "items": items})
         if path == "/v1/dictionary/replacements":
-            if self.server.refuse_rules:
-                return self.reply(404, {"error": "Route not found."})
             if method == "GET":
                 items = state.rule_list()
                 return self.reply(200, {"count": len(items), "items": items})
@@ -341,28 +341,29 @@ class FakeServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, address, state, api_port=DEFAULT_API_PORT, delay=0.0,
-                 mutate_on_post=False, refuse_rules=False, quiet=True):
+                 mutate_on_post=False, refuse_routes=(), quiet=True):
         super().__init__(address, Handler)
         self.state = state
         self.api_port = api_port
         self.delay = delay
         self.mutate_on_post = mutate_on_post
-        self.refuse_rules = refuse_rules
+        self.refuse_routes = set(refuse_routes)
         self.quiet = quiet
 
 
 def serve(port=0, host="127.0.0.1", words=None, rules=None, api_port=DEFAULT_API_PORT,
-          delay=0.0, mutate_on_post=False, refuse_rules=False, quiet=True, state=None):
+          delay=0.0, mutate_on_post=False, refuse_routes=(), quiet=True, state=None):
     """Start the fake in a background thread; returns (server, thread, state).
 
-    Passing ``state`` lets a second server share one dictionary and one request
-    log, so a variant (e.g. one without the replacements route) answers from the
-    same data.
+    Passing ``state`` lets another server share one dictionary and one request
+    log, so a variant (e.g. one that answers 404 on some routes) works from the
+    same data. ``refuse_routes`` makes those paths answer 404, like a FluidVoice
+    version that does not serve them.
     """
     if state is None:
         state = State(words=words, rules=rules)
     server = FakeServer((host, port), state, api_port=api_port, delay=delay,
-                        mutate_on_post=mutate_on_post, refuse_rules=refuse_rules,
+                        mutate_on_post=mutate_on_post, refuse_routes=refuse_routes,
                         quiet=quiet)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

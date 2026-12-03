@@ -591,6 +591,7 @@ KeyboardPanel {
             }
 
             Text {
+              objectName: "rulesFailedHint"
               textFormat: Text.PlainText
               visible: fv.rulesFailed
               width: parent.width
@@ -602,6 +603,7 @@ KeyboardPanel {
             }
 
             Text {
+              objectName: "rulesEmptyState"
               textFormat: Text.PlainText
               visible: panel.filteredRules.length === 0 && !fv.rulesFailed
               width: parent.width

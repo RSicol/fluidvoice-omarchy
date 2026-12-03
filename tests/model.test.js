@@ -115,10 +115,14 @@ function boundingBox(subpaths) {
 test("parseReply reads the last JSON line and nothing else", () => {
   assert.deepEqual(Model.parseReply('{"ok":true,"count":2}\n'), { ok: true, count: 2 })
   assert.deepEqual(Model.parseReply('\n\n{"ok":false,"kind":"limit"}\n\n'), { ok: false, kind: "limit" })
-  assert.deepEqual(Model.parseReply(""), { ok: false, kind: "parse", error: "no output" })
+  assert.deepEqual(Model.parseReply(""), { ok: false, kind: "parse", error: "no output", parsed: false })
   assert.equal(Model.parseReply("not json").kind, "parse")
+  assert.equal(Model.parseReply("not json").parsed, false)
   // A JSON array is not the object the helper promises.
   assert.equal(Model.parseReply("[1,2]").kind, "parse")
+  assert.equal(Model.parseReply("[1,2]").parsed, false)
+  // A reply the helper really printed is not marked as unparsed, whatever it says.
+  assert.equal(Model.parseReply('{"ok":false,"kind":"parse","error":"FluidVoice did not answer with an object"}').parsed, undefined)
 })
 
 test("wordList keeps text, weight and aliases and drops junk", () => {

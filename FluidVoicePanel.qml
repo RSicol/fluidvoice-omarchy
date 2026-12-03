@@ -173,16 +173,31 @@ KeyboardPanel {
         || aliasField.activeFocus || searchField.activeFocus
       onCloseRequested: panel.close()
 
+      // The add form keeps what was typed until the reply says the add worked.
+      property bool addPending: false
+
       // Defined here because the fields it reads live inside this component:
       // an id from a lazy Component is not reachable from the panel root.
       function submitWord() {
-        if (panel.addWord(titleField.text, weightField.text, aliasField.text)) {
-          titleField.text = ""
-          weightField.text = ""
-          aliasField.text = ""
-          return true
+        if (catcher.addPending) return false
+        if (!panel.addWord(titleField.text, weightField.text, aliasField.text)) return false
+        catcher.addPending = true
+        return true
+      }
+
+      function clearAddForm() {
+        titleField.text = ""
+        weightField.text = ""
+        aliasField.text = ""
+      }
+
+      Connections {
+        target: panel.service
+        function onWriteFinished(command, ok) {
+          if (!catcher.addPending || command !== "words add") return
+          catcher.addPending = false
+          if (ok) catcher.clearAddForm()
         }
-        return false
       }
 
       function resetSearch() {
@@ -497,6 +512,8 @@ KeyboardPanel {
                 Layout.fillWidth: true
                 placeholderText: strings.t("field.word", "Word")
                 foreground: panel.foreground
+                Keys.onReturnPressed: catcher.submitWord()
+                Keys.onEnterPressed: catcher.submitWord()
               }
 
               TextField {

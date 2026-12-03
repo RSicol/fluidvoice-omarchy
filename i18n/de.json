@@ -3,6 +3,8 @@
   "bar.connected": "verbunden",
   "bar.unreachable": "nicht erreichbar",
   "bar.unchecked": "noch nicht geprüft",
+  "bar.refused": "antwortet, lehnt die Anfrage aber ab",
+  "bar.checkPort": "Endpunkt und Port prüfen",
   "panel.title": "FluidVoice",
   "state.connected": "verbunden",
   "state.connecting": "FluidVoice wird gefragt…",

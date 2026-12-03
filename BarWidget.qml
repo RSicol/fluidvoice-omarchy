@@ -22,25 +22,32 @@ BarWidget {
   readonly property bool opened: panelLoader.item ? panelLoader.item.open === true : false
   readonly property var service: panelLoader.item ? panelLoader.item.service : null
   readonly property bool statusKnown: service ? service.statusKnown === true : false
-  readonly property bool connected: service ? service.reachable === true : false
-  readonly property bool unreachable: root.statusKnown && !root.connected
+  readonly property bool connected: service ? service.reachable === true && !service.hasError : false
+  // Only no answer at all is unreachable. An answer - even a refusal - proves
+  // the Mac is there, and a local helper failure is neither.
+  readonly property bool unreachable: service ? (service.errorKind === "connection" || service.errorKind === "timeout") : false
+  readonly property bool refused: service ? service.errorKind === "http" : false
+  readonly property bool helperFault: service ? service.errorKind === "helper" : false
   readonly property string detail: service ? Model.plain(service.errorDetail) : ""
   readonly property string version: service ? Model.plain(service.version) : ""
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   // Connected reads at full strength, and so does the state before the first
-  // health check answered; only a confirmed unreachable Mac dims the same
-  // glyph, the way Omarchy's own Tailscale and Dropbox icons do, and the
-  // tooltip says why. Nothing in this string is trusted markup: it is
-  // neutralized first.
+  // health check answered and an answer that refused the request; only a Mac
+  // that gave no answer at all dims the same glyph, the way Omarchy's own
+  // Tailscale and Dropbox icons do, and the tooltip says why. Nothing in this
+  // string is trusted markup: it is neutralized first.
   readonly property color iconColor: root.unreachable ? Qt.darker(root.barForeground, 1.7) : root.barForeground
   readonly property string tooltip: {
     var name = Model.plain(strings.t("bar.tooltip", "FluidVoice dictionary"))
     if (!service) return name
-    if (root.connected) return name + " - " + Model.plain(strings.t("bar.connected", "connected")) + (root.version === "" ? "" : " " + root.version)
+    if (root.helperFault) return root.detail === "" ? name : name + " - " + root.detail
     if (!root.statusKnown) return name + " - " + Model.plain(strings.t("bar.unchecked", "not checked yet"))
-    return name + " - " + Model.plain(strings.t("bar.unreachable", "unreachable")) + (root.detail === "" ? "" : ": " + root.detail)
+    if (root.connected) return name + " - " + Model.plain(strings.t("bar.connected", "connected")) + (root.version === "" ? "" : " " + root.version)
+    if (root.refused) return name + " - " + Model.plain(strings.t("bar.refused", "answers, but refuses the request")) + (root.detail === "" ? "" : ": " + root.detail) + " - " + Model.plain(strings.t("bar.checkPort", "check the endpoint and the port"))
+    if (root.unreachable) return name + " - " + Model.plain(strings.t("bar.unreachable", "unreachable")) + (root.detail === "" ? "" : ": " + root.detail)
+    return root.detail === "" ? name : name + " - " + root.detail
   }
 
   function refresh() {

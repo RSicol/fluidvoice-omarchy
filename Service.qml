@@ -52,7 +52,13 @@ Item {
   property bool editing: false
   property var _writeQueue: []
   property string _writeKind: ""
+  property string _writeCommand: ""
   property bool _refreshAfterWrite: false
+  // A write's own failure or warning stays on screen until the user acts again;
+  // a plain read must not erase what the helper said about the write.
+  property bool _messageSticky: false
+
+  signal writeFinished(string command, bool ok)
 
   readonly property bool polling: panelOpen && !editing
 
@@ -96,7 +102,8 @@ Item {
       setFailure("usage", "bin/fvctl.py cannot be run: the plugin directory is unknown")
       return
     }
-    if (!statusKnown || !reachable) refreshStatus()
+    clearMessages()
+    refreshStatus()
     refreshWords()
   }
 
@@ -124,8 +131,10 @@ Item {
   function setConnected() {
     reachable = true
     statusKnown = true
+    if (_messageSticky) return
     errorKind = ""
     errorDetail = ""
+    notice = ""
   }
 
   function setFailure(kind, detail) {
@@ -133,7 +142,7 @@ Item {
       reachable = false
       statusKnown = true
     } else if (kind === "http" || kind === "parse") {
-      reachable = false
+      reachable = true
       statusKnown = true
     }
     errorKind = String(kind || "unknown")
@@ -141,6 +150,7 @@ Item {
   }
 
   function clearMessages() {
+    _messageSticky = false
     errorKind = ""
     errorDetail = ""
     notice = ""
@@ -164,30 +174,34 @@ Item {
         words = Model.wordList(payload)
       }
     }
-    notice = payload.warning !== undefined && payload.warning !== null ? String(payload.warning) : ""
+    if (!_messageSticky) notice = payload.warning !== undefined && payload.warning !== null ? String(payload.warning) : ""
     return true
   }
 
-  // One reply from the helper: the JSON line it printed, or - when it printed
-  // nothing at all - its own stderr, which is where a missing interpreter or a
-  // mistyped helper path speaks.
+  // One reply from the helper. When no readable JSON line came back, the helper
+  // itself failed - a missing script, a traceback, a crash - and that is a local
+  // failure, not FluidVoice answering badly and not the Mac being gone.
   function applyProcessReply(kind, out, err) {
     var raw = String(out.text === undefined || out.text === null ? "" : out.text)
     var payload = Model.parseReply(raw)
-    if (applyReply(kind, payload)) return
-    var stderr = String(err.text === undefined || err.text === null ? "" : err.text).trim()
-    if (raw.trim() === "" && stderr !== "") setFailure(payload.kind || "parse", stderr)
+    if (payload.parsed === false) {
+      var stderr = String(err.text === undefined || err.text === null ? "" : err.text).trim()
+      setFailure("helper", stderr !== "" ? stderr : payload.error)
+      return false
+    }
+    return applyReply(kind, payload)
   }
 
   // Quickshell reports a process it could not execute through runningChanged()
   // without ever emitting started(), so that is where a helper that cannot be
   // run is reported instead of leaving the panel waiting for a reply.
   function processDidNotStart(kind) {
-    reachable = false
-    statusKnown = true
-    setFailure("usage", "could not run " + pythonBin + " - check the python setting")
+    setFailure("helper", "could not run " + pythonBin + " - check the python setting")
     if (kind !== "write") return
+    _messageSticky = true
+    var command = _writeCommand
     _writeKind = ""
+    writeFinished(command, false)
     Qt.callLater(pumpWrites)
   }
 
@@ -206,6 +220,7 @@ Item {
     var next = _writeQueue[0]
     _writeQueue = _writeQueue.slice(1)
     _writeKind = next.kind
+    _writeCommand = next.args.length >= 2 ? String(next.args[0]) + " " + String(next.args[1]) : ""
     writeProcess.command = helperCommand(next.args)
     writeProcess.running = true
   }
@@ -342,9 +357,11 @@ Item {
     }
     onExited: function(exitCode) {
       var kind = root._writeKind
-      root.applyProcessReply(kind, writeOut, writeErr)
+      var ok = root.applyProcessReply(kind, writeOut, writeErr)
+      root._messageSticky = root.hasError || root.notice !== ""
       root._writeKind = ""
-      if (root._writeQueue.length === 0) settleTimer.restart()
+      if (ok && root._writeQueue.length === 0) settleTimer.restart()
+      root.writeFinished(root._writeCommand, ok)
       Qt.callLater(root.pumpWrites)
     }
   }

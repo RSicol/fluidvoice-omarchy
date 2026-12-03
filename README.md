@@ -17,7 +17,7 @@ also draws its badge frame. Words shown are invented.*
 
 | | |
 |---|---|
-| Bar icon | F glyph in the bar section you place it in. One health check at shell start decides its state: full strength when FluidVoice answered, dimmed with a tooltip only once it is confirmed unreachable, and full strength with a "not checked yet" tooltip before that. |
+| Bar icon | F glyph in the bar section you place it in. One health check at shell start decides its state: full strength when FluidVoice answered - also when it answered with a refusal, because the tooltip then says it refuses the request and to check the endpoint and the port - dimmed only when it gave no answer at all, and full strength with a "not checked yet" tooltip before the first check. |
 | Panel | Words: search, add (with weight and aliases), edit, delete behind a confirmation. Replacements: read-only list. |
 | Writes | Read the list → change it → write it in one go → read it back. The panel always shows the read-back, never its own guess. A count that moved underneath the write is reported as a conflict instead of being ignored. |
 | Limits | 256 custom words (the model's own limit), reflected in the counter and enforced before writing. |

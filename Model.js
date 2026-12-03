@@ -20,15 +20,15 @@ function lastJsonLine(raw) {
 
 function parseReply(raw) {
   var line = lastJsonLine(raw)
-  if (line === "") return { ok: false, kind: "parse", error: "no output" }
+  if (line === "") return { ok: false, kind: "parse", error: "no output", parsed: false }
   var parsed
   try {
     parsed = JSON.parse(line)
   } catch (e) {
-    return { ok: false, kind: "parse", error: String(e) }
+    return { ok: false, kind: "parse", error: String(e), parsed: false }
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ok: false, kind: "parse", error: "not an object" }
+    return { ok: false, kind: "parse", error: "not an object", parsed: false }
   }
   return parsed
 }

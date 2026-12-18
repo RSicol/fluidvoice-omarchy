@@ -14,9 +14,7 @@ import "Model.js" as Model
 KeyboardPanel {
   id: panel
 
-  // anchorItem is required by KeyboardPanel itself and arrives with the
-  // creation below; re-declaring it here would shadow the base property.
-  property QtObject bar: null
+  // KeyboardPanel owns the required anchorItem and bar properties.
   property var settings: ({})
   property string pluginDir: ""
 

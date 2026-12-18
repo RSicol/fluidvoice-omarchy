@@ -7,7 +7,7 @@ Item {
   id: root
 
   required property Item anchorItem
-  property QtObject bar: null
+  required property QtObject bar
   property var owner: null
   property int margin: 0
   property int padding: 8

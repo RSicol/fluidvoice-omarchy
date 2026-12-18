@@ -541,7 +541,8 @@ class FakeGuards(unittest.TestCase):
             with urllib.request.urlopen(request, timeout=5) as response:
                 return response.status, json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
-            return error.code, json.loads(error.read().decode("utf-8"))
+            with error:
+                return error.code, json.loads(error.read().decode("utf-8"))
 
     def test_browser_requests_are_refused(self):
         code, payload = self.request("/v1/health", {"Origin": "https://example.com",
@@ -556,12 +557,12 @@ class FakeGuards(unittest.TestCase):
 
     def test_unknown_route(self):
         code, payload = self.request("/v1/nope")
-        self.assertEqual((code, payload["error"]), (404, "Route not found."))
+        self.assertEqual((code, payload.get("error")), (404, "Route not found."))
 
     def test_wrong_method_is_rejected(self):
         # The dictionary follow-up found this case was sending another GET.
         code, payload = self.request("/v1/health", method="POST")
-        self.assertEqual((code, payload["error"]), (405, "Method not allowed."))
+        self.assertEqual((code, payload.get("error")), (405, "Method not allowed."))
 
     def test_invalid_write_body_is_refused_before_changing_state(self):
         import urllib.request

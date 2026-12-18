@@ -32,6 +32,8 @@ ShellRoot {
     property string endpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT") || ""
     property string noRulesEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_RULES") || ""
     property string noWordsEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_NO_WORDS") || ""
+    property string conflictEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_CONFLICT") || ""
+    property string unconfirmedEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT_UNCONFIRMED") || ""
 
     function check(name, got, want) {
       if (String(got) === String(want)) {
@@ -983,8 +985,76 @@ ShellRoot {
         check("the second save's own rejection is shown", widget.service.errorKind, "usage")
         check("no write reply raced the queue's idle state", harness.repliesWhileIdle, 0)
         checkTrue("each queued write reported its reply", harness.writeReplies >= 2)
-        harness.tally()
+        widget.panel.cancelEdit()
+        widget.settings = ({ baseUrl: harness.conflictEndpoint, apiPort: 47733 })
+        widget.panel.settings = widget.settings
+        widget.panel.refresh()
         step = 60
+        return
+      }
+
+      // The dictionary follow-up requires a visible conflict, not a closed form
+      // that treats a different stored value as a confirmed save.
+      if (step === 60) {
+        if (!harness.settled()) return
+        widget.panel.beginEdit(harness.wordByText("Ansible"))
+        widget.panel.draftWeight = "2.0"
+        checkTrue("the same-count conflict scenario submits an edit", widget.panel.saveEdit())
+        step = 61
+        return
+      }
+
+      if (step === 61) {
+        if (!harness.settled()) return
+        var ansible = harness.wordByText("Ansible")
+        check("the conflict still shows the stored weight", ansible ? ansible.weight : "missing", 1.8)
+        var warning = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text !== undefined && String(item.text).includes("stored weight differs")
+        })
+        checkTrue("the weight conflict is visible in the panel", warning !== null && harness.shown(warning))
+        check("the conflicting edit is not confirmed", widget.panel.editingText, "Ansible")
+        widget.panel.cancelEdit()
+        widget.settings = ({ baseUrl: harness.unconfirmedEndpoint, apiPort: 47733 })
+        widget.panel.settings = widget.settings
+        widget.panel.refresh()
+        step = 62
+        return
+      }
+
+      if (step === 62) {
+        if (!harness.settled()) return
+        widget.panel.beginEdit(harness.wordByText("Ansible"))
+        widget.panel.draftWeight = "2.0"
+        checkTrue("the lost read-back scenario submits an edit", widget.panel.saveEdit())
+        step = 63
+        return
+      }
+
+      if (step === 63) {
+        if (!harness.settled()) return
+        var ansible = harness.wordByText("Ansible")
+        check("the panel does not guess the stored weight", ansible ? ansible.weight : "missing", 1.5)
+        var warning = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text !== undefined && String(item.text).includes("Write unconfirmed. Refresh")
+        })
+        checkTrue("the lost read-back is visibly unconfirmed", warning !== null && harness.shown(warning))
+        check("the unconfirmed write leaves the edit open", widget.panel.editingText, "Ansible")
+        var refresh = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text === strings.t("action.refresh", "Refresh") && item.clicked !== undefined
+        })
+        checkTrue("the panel offers Refresh after an unconfirmed write", refresh !== null)
+        if (refresh !== null) refresh.clicked()
+        step = 64
+        return
+      }
+
+      if (step === 64) {
+        if (!harness.settled()) return
+        var ansible = harness.wordByText("Ansible")
+        check("Refresh reads what was saved", ansible ? ansible.weight : "missing", 2.0)
+        checkTrue("the read clears the unconfirmed message", !widget.service.hasError)
+        harness.tally()
+        step = 65
         return
       }
     }

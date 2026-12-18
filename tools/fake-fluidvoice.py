@@ -39,7 +39,7 @@ MAX_TERMS = 256
 MAX_BODY_BYTES = 1024 * 1024
 
 FAKE_WORDS = [
-    {"text": "Ansible", "weight": 1.5, "aliases": ["ansibel", "ansible"]},
+    {"text": "Ansible", "weight": 1.5, "aliases": ["ansibel"]},
     {"text": "Kubergruen", "weight": 1.2, "aliases": ["kubergrün"]},
     {"text": "Zahnradpumpe", "weight": 1.0, "aliases": []},
 ]
@@ -99,7 +99,7 @@ class State:
                 if aliases is not None:
                     if not isinstance(aliases, list):
                         raise ValueError("Invalid custom words payload: aliases must be a list")
-                    item["aliases"] = normalize_aliases(aliases)
+                    item["aliases"] = normalize_aliases(aliases, text)
                 # The real store drops a case-insensitive duplicate, then appends.
                 self.words = [existing for existing in self.words
                               if str(existing.get("text") or "").lower() != text.lower()]
@@ -144,13 +144,9 @@ class State:
             return [normalize_rule(entry) for entry in self.rules]
 
 
-def normalize_aliases(aliases):
-    cleaned = []
-    for alias in aliases:
-        text = " ".join(str(alias or "").split()).lower()
-        if text and text not in cleaned:
-            cleaned.append(text)
-    return sorted(cleaned)
+def normalize_aliases(aliases, word):
+    cleaned = {str(alias or "").strip().lower() for alias in aliases}
+    return sorted(cleaned - {"", word.lower()})
 
 
 def normalize_entry(entry):
@@ -343,8 +339,8 @@ class FakeServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, address, state, api_port=DEFAULT_API_PORT, delay=0.0,
-                 mutate_on_post=False, refuse_routes=(), quiet=True):
-        super().__init__(address, Handler)
+                 mutate_on_post=False, refuse_routes=(), quiet=True, handler=Handler):
+        super().__init__(address, handler)
         self.state = state
         self.api_port = api_port
         self.delay = delay
@@ -354,7 +350,8 @@ class FakeServer(ThreadingHTTPServer):
 
 
 def serve(port=0, host="127.0.0.1", words=None, rules=None, api_port=DEFAULT_API_PORT,
-          delay=0.0, mutate_on_post=False, refuse_routes=(), quiet=True, state=None):
+          delay=0.0, mutate_on_post=False, refuse_routes=(), quiet=True, state=None,
+          handler=Handler):
     """Start the fake in a background thread; returns (server, thread, state).
 
     Passing ``state`` lets another server share one dictionary and one request
@@ -366,7 +363,7 @@ def serve(port=0, host="127.0.0.1", words=None, rules=None, api_port=DEFAULT_API
         state = State(words=words, rules=rules)
     server = FakeServer((host, port), state, api_port=api_port, delay=delay,
                         mutate_on_post=mutate_on_post, refuse_routes=refuse_routes,
-                        quiet=quiet)
+                        quiet=quiet, handler=handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, thread, state

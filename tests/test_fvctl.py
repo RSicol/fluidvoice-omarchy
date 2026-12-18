@@ -15,6 +15,8 @@ import subprocess
 import sys
 import unittest
 
+import write_scenarios
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FVCTL = os.path.join(ROOT, "bin", "fvctl.py")
 TOOLS = os.path.join(ROOT, "tools")
@@ -391,6 +393,83 @@ class Writes(HelperCase):
             subprocess.run([sys.executable, FVCTL, "rules", "add"], capture_output=True, check=True)
 
 
+class WriteVerification(HelperCase):
+    """The dictionary follow-up requires honest write-back and no stale replace."""
+
+    def scenario(self, **options):
+        server, thread, state = write_scenarios.serve(fake, **options)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return "http://127.0.0.1:%d" % server.server_address[1], state
+
+    def test_same_count_weight_conflict_keeps_the_actual_list(self):
+        endpoint, _ = self.scenario(after_write=write_scenarios.change_ansible_weight)
+        code, result = self.run_helper("words", "update", "--text=Ansible", "--weight=2.0", endpoint=endpoint)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["count"], 3)
+        self.assertTrue(result["conflict"])
+        self.assertIn("weight", result["warning"])
+        self.assertEqual(next(row["weight"] for row in result["items"] if row["text"] == "Ansible"), 1.8)
+
+    def test_aliases_still_present_after_a_clear_are_a_conflict(self):
+        def restore_alias(words):
+            next(word for word in words if word["text"] == "Ansible")["aliases"] = ["ansibel"]
+
+        endpoint, _ = self.scenario(after_write=restore_alias)
+        code, result = self.run_helper("words", "update", "--text=Ansible", "--clear-aliases", endpoint=endpoint)
+        self.assertEqual(code, 0)
+        self.assertTrue(result["conflict"])
+        self.assertIn("aliases", result["warning"])
+        self.assertEqual(next(row["aliases"] for row in result["items"] if row["text"] == "Ansible"), ["ansibel"])
+
+    def test_swift_float_rounding_does_not_report_a_conflict(self):
+        def store_single_precision_weight(words):
+            # Swift JSONDecoder and JSONEncoder round-trip this input via Float.
+            next(word for word in words if word["text"] == "Ansible")["weight"] = 1.3333334
+
+        endpoint, _ = self.scenario(after_write=store_single_precision_weight)
+        code, result = self.run_helper("words", "update", "--text=Ansible", "--weight=1.3333333333", endpoint=endpoint)
+        self.assertEqual(code, 0)
+        self.assertNotIn("conflict", result)
+        self.assertEqual(next(row["weight"] for row in result["items"] if row["text"] == "Ansible"), 1.3333334)
+
+    def test_an_alias_equal_to_the_word_is_normalized_away(self):
+        endpoint, _ = self.scenario()
+        code, result = self.run_helper("words", "update", "--text=Ansible", "--alias=ANSIBLE",
+                                       "--alias=Ansibel", "--alias=ansibel", endpoint=endpoint)
+        self.assertEqual(code, 0)
+        self.assertNotIn("conflict", result)
+        self.assertEqual(next(row["aliases"] for row in result["items"] if row["text"] == "Ansible"), ["ansibel"])
+
+    def test_lost_readback_is_unconfirmed_and_recovery_only_reads(self):
+        endpoint, state = self.scenario(drop_readback=True)
+        code, result = self.run_helper("words", "update", "--text=Ansible", "--weight=2.0", endpoint=endpoint)
+        self.assertNotEqual(code, 0)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["kind"], "readback")
+        self.assertIn("unconfirmed", result["error"])
+        self.assertNotIn("items", result)
+        code, result = self.run_helper("words", "list", endpoint=endpoint)
+        self.assertEqual(code, 0)
+        self.assertEqual(next(row["weight"] for row in result["items"] if row["text"] == "Ansible"), 2.0)
+        self.assertEqual([method for method, _ in state.requests], ["GET", "POST", "GET", "GET"])
+
+    def test_rename_and_delete_refuse_to_replace_a_stale_snapshot(self):
+        operations = [("update", "--new-text=Ansible Runner"), ("delete", "--confirm")]
+        for command, option in operations:
+            with self.subTest(command=command):
+                endpoint, state = self.scenario(after_first_read=write_scenarios.change_ansible_weight)
+                code, result = self.run_helper("words", command, "--text=Zahnradpumpe", option, endpoint=endpoint)
+                self.assertNotEqual(code, 0)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["kind"], "conflict")
+                self.assertEqual(result["count"], 3)
+                self.assertEqual(next(row["weight"] for row in result["items"] if row["text"] == "Ansible"), 1.8)
+                self.assertIn("Zahnradpumpe", [row["text"] for row in result["items"]])
+                self.assertEqual([method for method, _ in state.requests], ["GET", "GET"])
+
+
 class ListWarning(unittest.TestCase):
     """A reply whose count disagrees with its own list must reach the panel."""
 
@@ -452,12 +531,12 @@ class FakeGuards(unittest.TestCase):
         cls.server.server_close()
         cls.thread.join(timeout=5)
 
-    def request(self, path, headers=None):
+    def request(self, path, headers=None, method="GET"):
         import urllib.error
         import urllib.request
         merged = {"Host": "127.0.0.1:%d" % fake.DEFAULT_API_PORT}
         merged.update(headers or {})
-        request = urllib.request.Request(self.endpoint + path, headers=merged)
+        request = urllib.request.Request(self.endpoint + path, headers=merged, method=method)
         try:
             with urllib.request.urlopen(request, timeout=5) as response:
                 return response.status, json.loads(response.read().decode("utf-8"))
@@ -475,11 +554,14 @@ class FakeGuards(unittest.TestCase):
         self.assertEqual(code, 403)
         self.assertEqual(payload["error"], "Host not allowed.")
 
-    def test_unknown_route_and_wrong_method(self):
+    def test_unknown_route(self):
         code, payload = self.request("/v1/nope")
         self.assertEqual((code, payload["error"]), (404, "Route not found."))
-        code, payload = self.request("/v1/health", {"X-Ignored": "1"})
-        self.assertEqual(code, 200)
+
+    def test_wrong_method_is_rejected(self):
+        # The dictionary follow-up found this case was sending another GET.
+        code, payload = self.request("/v1/health", method="POST")
+        self.assertEqual((code, payload["error"]), (405, "Method not allowed."))
 
     def test_invalid_write_body_is_refused_before_changing_state(self):
         import urllib.request

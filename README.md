@@ -20,7 +20,7 @@ frame. Words shown are invented.*
 |---|---|
 | Bar icon | F glyph in the bar section you place it in. One health check at shell start decides its state: full strength when FluidVoice answered - also when it answered with a refusal, because the tooltip then says it refuses the request and to check the endpoint and the port - dimmed only when it gave no answer at all, and full strength with a "not checked yet" tooltip before the first check. |
 | Panel | Words: search, add (with weight and aliases), edit, delete behind a confirmation. Replacements: read-only list. |
-| Writes | Read the list → change it → write it in one go → read it back. The panel always shows the read-back, never its own guess. A count that moved underneath the write is reported as a conflict instead of being ignored. |
+| Writes | The panel uses the list FluidVoice returns. A changed count, a missing or lingering word, or a mismatch in edited fields is reported as a conflict; normal alias normalization is not a conflict. If the read-back fails, the panel leaves the last known list in place and asks you to refresh before trying again. |
 | Limits | 256 custom words (the model's own limit), reflected in the counter and enforced before writing. |
 
 **Not in this version:** writing instant replacements, transcription history,
@@ -31,12 +31,10 @@ survive, see below), so they are deliberately read-only for now.
 ## Requirements
 
 1. **FluidVoice on a Mac, with its Local API enabled**: *Settings › Experimental
-   › Fluid Server*. It binds a wildcard socket on port 47733 (on IPv6, so a
-   TCP connect from a tailnet or LAN peer does succeed), but it answers only
-   loopback peers: a request from any other source address gets no response at
-   all (connection reset), while `127.0.0.1` gets an answer. It is therefore
-   **effectively loopback-only**, and the peer check - not the bind - is what
-   keeps other machines out.
+   › Fluid Server*. The default port is 47733. Use a loopback connection:
+   FluidVoice 1.6.15 binds both IPv4 and IPv6 loopback addresses. Version
+   1.6.13 was observed binding a wildcard socket but rejecting non-loopback
+   peers. Do not rely on a remote TCP connection to the API port itself.
 2. **A loopback endpoint on the machine running Omarchy.** On the same Mac
    nothing else is needed. Across machines, forward the port over SSH so the API
    still sees a loopback peer:
@@ -44,10 +42,17 @@ survive, see below), so they are deliberately read-only for now.
    ```bash
    ssh -N -T -l <mac-user> \
      -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=2 \
-     -L 127.0.0.1:47733:127.0.0.1:47733 <mac-host>
+     -L 127.0.0.1:47833:127.0.0.1:47733 <mac-host>
    ```
 
-   As a user service (`~/.config/systemd/user/fluidvoice-tunnel.service`):
+   Here 47833 is the port on the Omarchy side and 47733 is the port on the
+   FluidVoice side. Set `baseUrl` to `http://127.0.0.1:47833` and leave
+   `apiPort` at 47733. The plugin connects to `baseUrl` but uses `apiPort`
+   in the `Host` header that FluidVoice checks. If the tunnel drops, restart
+   it, then use **Refresh** in the panel. Do not resubmit an unconfirmed
+   write until you have read the current dictionary.
+
+   Optional systemd user-service example (`~/.config/systemd/user/fluidvoice-tunnel.service`):
 
    ```ini
    [Unit]
@@ -57,7 +62,7 @@ survive, see below), so they are deliberately read-only for now.
    ExecStart=/usr/bin/ssh -N -T -l <mac-user> \
      -o ExitOnForwardFailure=yes -o ConnectTimeout=5 \
      -o ServerAliveInterval=10 -o ServerAliveCountMax=2 \
-     -L 127.0.0.1:47733:127.0.0.1:47733 <mac-host>
+     -L 127.0.0.1:47833:127.0.0.1:47733 <mac-host>
    Restart=always
    RestartSec=5
 
@@ -70,25 +75,20 @@ survive, see below), so they are deliberately read-only for now.
    systemctl --user enable --now fluidvoice-tunnel.service
    ```
 
-   Tunnel and API must agree on the port: FluidVoice answers only to a `Host`
-   header naming `127.0.0.1:47733`. If you forward a different local port, set
-   "Port FluidVoice listens on" to 47733 in the plugin settings as well - the
-   plugin sends exactly that in the header, and the local port it connects to
-   stays whatever `baseUrl` says.
-
 3. `python3` on the machine running Omarchy. The plugin's helper uses the
    standard library only; nothing is downloaded or installed.
 
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/RSicol/fluidvoice-omarchy.git --enable
-omarchy bar put io.github.rsicol.fluidvoice --after omarchy.indicators
+omarchy plugin add https://github.com/RSicol/fluidvoice-omarchy.git --enable --section right
 ```
 
-`omarchy bar put` decides where the F sits; `--section right` also works, as
-does dragging the icon in the bar. Saving `~/.config/omarchy/shell.json`
-reloads everything, so a wrong placement is one edit away from fixed.
+On an Omarchy release with the native shell plugin manager, run this from a
+terminal in the Omarchy session. It adds and enables the plugin in the right
+section. Click **F** to open the dictionary. To move an installed widget,
+drag it or use `omarchy bar move io.github.rsicol.fluidvoice --section right --index 0`.
+`omarchy bar put` does not reposition a widget that is already placed.
 
 Settings (also in the plugin's entry in `~/.config/omarchy/shell.json`):
 
@@ -103,16 +103,16 @@ Settings (also in the plugin's entry in `~/.config/omarchy/shell.json`):
 
 ```bash
 omarchy plugin remove io.github.rsicol.fluidvoice
-rm -rf ~/.config/omarchy/plugins/io.github.rsicol.fluidvoice
 ```
 
-Removing the plugin does not touch FluidVoice, its dictionary or the tunnel.
+Use the native manager to disable and remove the widget and its installed
+checkout. It does not remove a separately configured tunnel or change the
+FluidVoice dictionary.
 
 ## How it talks to FluidVoice
 
 FluidVoice's Local API has no authentication. Its protection is three-layered:
-a loopback **peer** check (the socket itself is bound to a wildcard address, so
-this check, not the bind, is what keeps other machines out), a `Host` allowlist
+a loopback **peer** check, a `Host` allowlist
 (`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`) and a refusal of any
 request carrying an `Origin` header. The plugin respects all three - it is a
 client, nothing more:
@@ -134,7 +134,12 @@ client, nothing more:
   (tooltips, the confirmation dialog) is stripped of markup first.
 - Deleting a word rewrites the whole list, so it always asks first. Adding
   defaults to FluidVoice's `append`; `replace` is used only for a delete or a
-  rename, always with the whole list and an immediate read-back.
+  rename, always with the whole list and an immediate read-back. The helper
+  reads the full list again just before `replace` and refuses the write if
+  any entry changed. FluidVoice's API has no documented atomic precondition;
+  another change can still land between that check and the write. A missing
+  read-back does not mean the write failed, and the plugin never retries it
+  automatically.
 - Writing replacements is not implemented: FluidVoice keeps their ids because
   the pronunciation profiles point at them, and a rewrite that loses an id
   orphans a learned profile.
@@ -151,11 +156,15 @@ of standard-library Python in this repository.
 
 ## Tested against
 
-FluidVoice 1.6.13 on macOS (Local API, port 47733), Omarchy 4.5 / `omarchy
-4.0.0.alpha`, Quickshell 0.3.2. The API has no discovery route and is not
-documented upstream, so the plugin identifies the version through `GET
-/v1/health` and reports it in the panel. A different version may answer 404 or
-405 on a route; that is shown as an error instead of being retried.
+The original API compatibility check used FluidVoice 1.6.13 on macOS (Local
+API, port 47733). The current automated checks use the fake API, plus the
+Omarchy `4.0.0.alpha` CLI for manifest validation and its shell modules with
+Quickshell 0.3.2 on Arch Linux for offscreen panel tests. These checks do not prove
+installation or removal in a native Omarchy bar, the real FluidVoice SSH
+forward, or the optional systemd service.
+
+The API does not provide a discovery route. The plugin reports the version
+from `GET /v1/health`; a 404 or 405 on a route is shown instead of retried.
 
 ## Tests
 
@@ -170,9 +179,9 @@ python3 tests/render_preview.py            # regenerate preview.png
 `tests/qml_logic.py` runs `quickshell -p` offscreen against
 `tools/fake-fluidvoice.py` and drives the real `BarWidget.qml`,
 `FluidVoicePanel.qml` and `Service.qml`: it reads a list, adds a word, renames
-it, deletes it behind the confirmation, lists the replacements, and checks that
-an open edit form keeps what was typed while the read-backs of a delete, an add
-and a manual refresh still land. It needs `quickshell` and Omarchy's shell
+it, deletes it behind the confirmation and lists the replacements. It also
+checks that the editor keeps the draft on a write conflict or unconfirmed
+write, and that Refresh recovers without reposting. It needs `quickshell` and Omarchy's shell
 modules and fails (not skips) when either is missing.
 
 `tools/fake-fluidvoice.py` is also useful by hand while developing:

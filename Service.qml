@@ -193,13 +193,15 @@ Item {
   // A failure of the call itself: it also says something about the way to
   // FluidVoice when the kind is a transport or configuration one, and it
   // belongs to the channel that made the call.
-  function setFailure(kind, detail, owner) {
+  function setFailure(kind, detail, owner, cause) {
     var name = String(kind || "unknown")
-    var state = transportFor(name)
+    var state = transportFor(cause || name)
     if (state !== "") {
       transport = state
       transportDetail = String(detail || "")
     }
+    if (owner !== "write" && _messageOwner === "write"
+        && (errorKind === "conflict" || errorKind === "readback")) return
     _messageOwner = String(owner || "")
     notice = ""
     errorKind = name
@@ -213,6 +215,11 @@ Item {
     notice = ""
   }
 
+  function applyWords(payload) {
+    if (payload.limit !== undefined && payload.limit !== null) wordLimit = Number(payload.limit)
+    if (payload.items !== undefined && payload.items !== null) words = Model.wordList(payload)
+  }
+
   // Apply one helper reply. `kind` says which list the reply carries, `owner`
   // which channel made the call.
   function applyReply(kind, payload, owner) {
@@ -222,7 +229,11 @@ Item {
         rulesError = String(payload && payload.error !== undefined && payload.error !== null ? payload.error : "")
         return false
       }
-      setFailure(payload && payload.kind, payload && payload.error, owner)
+      if (owner === "write" && payload && payload.kind === "conflict") {
+        setConnected(owner)
+        applyWords(payload)
+      }
+      setFailure(payload && payload.kind, payload && payload.error, owner, payload && payload.cause)
       return false
     }
     if (kind === "rules") {
@@ -235,9 +246,10 @@ Item {
     if (kind === "status" && payload.version !== undefined && payload.version !== null) {
       version = String(payload.version)
     }
-    if (payload.limit !== undefined && payload.limit !== null) wordLimit = Number(payload.limit)
-    if (payload.items !== undefined && payload.items !== null) {
-      words = Model.wordList(payload)
+    applyWords(payload)
+    if (owner === "write" && payload.conflict === true) {
+      setFailure("conflict", payload.warning, owner)
+      return false
     }
     return true
   }
@@ -297,6 +309,8 @@ Item {
 
   function pumpWrites() {
     if (writeProcess.running || _writeQueue.length === 0) return
+    // A previous write's delayed read must not race the next write's result.
+    settleTimer.stop()
     var next = _writeQueue[0]
     _writeQueue = _writeQueue.slice(1)
     _writeKind = next.kind

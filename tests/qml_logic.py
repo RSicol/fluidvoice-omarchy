@@ -23,6 +23,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+import write_scenarios
+
 ROOT = Path(__file__).resolve().parents[1]
 SHELL_DIR = Path(os.environ.get("OMARCHY_SHELL", "/usr/share/omarchy/shell"))
 FAKE = ROOT / "tools" / "fake-fluidvoice.py"
@@ -76,6 +78,8 @@ def main(argv):
     no_words, _thread, _same_state = fake.serve(
         refuse_routes=("/v1/dictionary/custom-words",), state=state)
     no_words_endpoint = "http://127.0.0.1:%d" % no_words.server_address[1]
+    conflict, _thread, conflict_state = write_scenarios.serve(fake, after_write=write_scenarios.change_ansible_weight)
+    unconfirmed, _thread, unconfirmed_state = write_scenarios.serve(fake, drop_readback=True)
 
     # Offscreen: this checks decisions, not pixels, and runs the same on a build
     # machine. Clearing the display keys keeps GTK's platform theme out of it.
@@ -83,7 +87,9 @@ def main(argv):
                QT_QPA_PLATFORM="offscreen",
                FLUIDVOICE_TEST_ENDPOINT=endpoint,
                FLUIDVOICE_TEST_ENDPOINT_NO_RULES=no_rules_endpoint,
-               FLUIDVOICE_TEST_ENDPOINT_NO_WORDS=no_words_endpoint)
+               FLUIDVOICE_TEST_ENDPOINT_NO_WORDS=no_words_endpoint,
+               FLUIDVOICE_TEST_ENDPOINT_CONFLICT="http://127.0.0.1:%d" % conflict.server_address[1],
+               FLUIDVOICE_TEST_ENDPOINT_UNCONFIRMED="http://127.0.0.1:%d" % unconfirmed.server_address[1])
     for key in ("WAYLAND_DISPLAY", "DISPLAY", "QT_QPA_PLATFORMTHEME"):
         env.pop(key, None)
 
@@ -111,12 +117,9 @@ def main(argv):
         shell.kill()
         shell.wait()
     finally:
-        server.shutdown()
-        server.server_close()
-        no_rules.shutdown()
-        no_rules.server_close()
-        no_words.shutdown()
-        no_words.server_close()
+        for instance in (server, no_rules, no_words, conflict, unconfirmed):
+            instance.shutdown()
+            instance.server_close()
         if keep:
             print("harness kept at %s" % harness)
         else:
@@ -144,7 +147,10 @@ def main(argv):
         ("POST", "/v1/dictionary/custom-words"),
         ("GET", "/v1/dictionary/replacements"),
     }
-    requests = list(state.requests)
+    method_route = ("POST", write_scenarios.WORDS)
+    if unconfirmed_state.requests.count(method_route) != 1:
+        raise SystemExit("recovering from an unconfirmed write must not send another POST")
+    requests = state.requests + conflict_state.requests + unconfirmed_state.requests
     unexpected = {request for request in requests if request not in allowed}
     if unexpected:
         raise SystemExit("the plugin called routes it must not use: %s" % sorted(unexpected))

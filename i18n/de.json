@@ -10,6 +10,8 @@
   "state.connected": "verbunden",
   "state.connecting": "FluidVoice wird gefragt…",
   "state.error": "FluidVoice ist nicht erreichbar",
+  "state.conflict": "Schreibkonflikt",
+  "state.readback": "Speichern nicht bestätigt",
   "hint.tunnel": "Läuft der FluidVoice-Tunnel? Starten mit: systemctl --user start fluidvoice-tunnel",
   "hint.http": "FluidVoice hat die Anfrage abgelehnt. Prüfe Endpunkt und Host-Port in den Einstellungen des Plugins.",
   "hint.parse": "FluidVoice hat unerwartet geantwortet. Getestet ist Version 1.6.13.",

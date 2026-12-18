@@ -36,8 +36,10 @@ Standard library only. No downloads, no subprocesses.
 """
 
 import argparse
+import http.client
 import json
 import socket
+import struct
 import sys
 import urllib.error
 import urllib.parse
@@ -82,16 +84,18 @@ EXIT_DENY = 6
 EXIT_LIMIT = 7
 EXIT_NOT_FOUND = 8
 EXIT_READBACK = 9
+EXIT_CONFLICT = 10
 
 
 class FvError(Exception):
     """A failure that becomes one JSON line and a non-zero exit code."""
 
-    def __init__(self, kind, message, code):
+    def __init__(self, kind, message, code, cause=None):
         super().__init__(message)
         self.kind = kind
         self.message = message
         self.code = code
+        self.cause = cause
 
 
 def _no_proxy_opener():
@@ -155,7 +159,7 @@ class Client:
             raise FvError("connection", describe_url_error(error.reason, self.endpoint), EXIT_CONNECTION)
         except (socket.timeout, TimeoutError):
             raise FvError("timeout", "FluidVoice did not answer within %ss" % _fmt(limit), EXIT_CONNECTION)
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             raise FvError("connection", describe_url_error(error, self.endpoint), EXIT_CONNECTION)
         if len(raw) > MAX_RESPONSE_BYTES:
             raise FvError("parse", "FluidVoice answered with more than %d bytes" % MAX_RESPONSE_BYTES, EXIT_PARSE)
@@ -329,12 +333,6 @@ def display_items(items):
     return result
 
 
-def word_items(payload):
-    """Read a dictionary reply into a list of {text, weight, aliases} dicts."""
-    items, extra = raw_word_items(payload)
-    return display_items(items), extra
-
-
 def find_word(items, text):
     wanted = str(text).strip().lower()
     for index, entry in enumerate(items):
@@ -368,18 +366,16 @@ def count_warning(items, extra):
     return "FluidVoice reported count %s for %d items" % (extra.get("count"), len(items))
 
 
-def cmd_words_list(client):
-    items, extra = word_items(client.get(WORDS_PATH))
-    result = {
-        "ok": True,
-        "count": len(items),
-        "limit": MAX_TERMS,
-        "items": items,
-    }
+def word_list_result(items, extra):
+    result = {"ok": True, "count": len(items), "limit": MAX_TERMS, "items": display_items(items)}
     warning = count_warning(items, extra)
     if warning is not None:
         result["warning"] = warning
     return result
+
+
+def cmd_words_list(client):
+    return word_list_result(*raw_word_items(client.get(WORDS_PATH)))
 
 
 def cmd_rules_list(client):
@@ -406,34 +402,67 @@ def cmd_rules_list(client):
     return {"ok": True, "count": len(items), "items": items}
 
 
-def _read_back(client, expect_count, expect_text=None, expect_absent=None):
-    """Re-read the list and describe what actually landed."""
-    items, extra = word_items(client.get(WORDS_PATH))
-    result = {
-        "ok": True,
-        "count": len(items),
-        "limit": MAX_TERMS,
-        "items": items,
-        "readback": True,
-    }
-    warnings = []
-    warning = count_warning(items, extra)
-    if warning is not None:
-        warnings.append(warning)
-    if expect_count is not None and len(items) != expect_count:
-        result["conflict"] = True
-        warnings.append("expected %d words, FluidVoice now has %d - was the list changed elsewhere?" % (expect_count, len(items)))
-    if expect_text is not None and find_word(items, expect_text) < 0:
-        raise FvError("readback", "the word did not appear in the list after writing", EXIT_READBACK)
+def _alias_keys(aliases):
+    return {alias.strip().lower() for alias in aliases or [] if alias.strip()}
+
+
+def _weight_matches(actual, expected):
+    # FluidVoice decodes and stores Swift Float, not Double.
+    return (type(actual) in (float, int) and 0 <= actual <= MAX_WEIGHT
+            and struct.pack("!f", actual) == struct.pack("!f", expected))
+
+
+def _read_back(client, expect_count, expect_text=None, expect_weight=None,
+               expect_aliases=None, expect_absent=None):
+    try:
+        items, extra = raw_word_items(client.get(WORDS_PATH))
+    except FvError as error:
+        raise FvError("readback", "Write unconfirmed. Refresh before trying again. Details: " + error.message,
+                      EXIT_READBACK, cause=error.kind) from error
+
+    result = word_list_result(items, extra)
+    result["readback"] = True
+    conflicts = []
+    if len(items) != expect_count:
+        conflicts.append("expected %d words, FluidVoice now has %d" % (expect_count, len(items)))
+    if expect_text is not None:
+        index = find_word(items, expect_text)
+        if index < 0:
+            conflicts.append("the requested word is missing")
+        else:
+            actual = result["items"][index]
+            if actual["text"] != expect_text:
+                conflicts.append("the stored text differs")
+            if expect_weight is not None and not _weight_matches(actual.get("weight"), expect_weight):
+                conflicts.append("the stored weight differs")
+            if expect_aliases is not None:
+                # FluidVoice discards aliases equal to the word itself.
+                expected_aliases = _alias_keys(expect_aliases) - {expect_text.lower()}
+                if _alias_keys(actual.get("aliases")) != expected_aliases:
+                    conflicts.append("the stored aliases differ")
     if expect_absent is not None and find_word(items, expect_absent) >= 0:
-        raise FvError("readback", "the word is still in the list after deleting it", EXIT_READBACK)
-    if warnings:
-        result["warning"] = "; ".join(warnings)
+        conflicts.append("the old word is still present")
+    if conflicts:
+        result["conflict"] = True
+        if "warning" in result:
+            conflicts.append(result["warning"])
+        result["warning"] = "FluidVoice read-back: " + "; ".join(conflicts) + "."
     return result
 
 
 def _post_words(client, mode, entries):
     client.request("POST", WORDS_PATH, {"mode": mode, "entries": entries})
+
+
+def _replace_words(client, before, replacement):
+    # Compare raw entries so a change to an id or other hidden field also blocks
+    # the rewrite. This narrows the race; it is not a server-side precondition.
+    current, extra = raw_word_items(client.get(WORDS_PATH))
+    if current != before:
+        return dict(word_list_result(current, extra), ok=False, kind="conflict", conflict=True,
+                    error="The list changed before writing. No changes were sent; review the refreshed list.")
+    _post_words(client, "replace", replacement)
+    return None
 
 
 def cmd_words_add(client, args):
@@ -458,8 +487,9 @@ def cmd_words_add(client, args):
         entry["aliases"] = aliases
     _post_words(client, "append", [entry])
     expected = len(before) if existing >= 0 else len(before) + 1
-    result = _read_back(client, expected, expect_text=text)
-    result["created"] = existing < 0
+    result = _read_back(client, expected, expect_text=text, expect_weight=weight, expect_aliases=aliases or None)
+    if not result.get("conflict"):
+        result["created"] = existing < 0
     return result, EXIT_OK
 
 
@@ -506,12 +536,14 @@ def cmd_words_update(client, args):
         # Write the whole list with just that one entry replaced, then read back.
         updated = list(before)
         updated[index] = entry
-        _post_words(client, "replace", updated)
+        conflict = _replace_words(client, before, updated)
+        if conflict is not None:
+            return conflict, EXIT_CONFLICT
 
-    result = _read_back(client, len(before), expect_text=new_text)
-    if renamed:
-        if find_word(result["items"], current["text"]) >= 0:
-            raise FvError("readback", "the old word is still in the list after renaming", EXIT_READBACK)
+    result = _read_back(client, len(before), expect_text=new_text, expect_weight=weight,
+                        expect_aliases=[] if args.clear_aliases else aliases,
+                        expect_absent=current["text"] if renamed else None)
+    if renamed and not result.get("conflict"):
         result["renamedFrom"] = current["text"]
     return result, EXIT_OK
 
@@ -534,14 +566,12 @@ def cmd_words_delete(client, args):
         return result, EXIT_NOT_FOUND
 
     remaining = [entry for position, entry in enumerate(before) if position != index]
-    if remaining:
-        _post_words(client, "replace", remaining)
-    else:
-        # An empty replace list is the one way to clear the dictionary. The API
-        # accepts it, so send it exactly once and verify the result.
-        _post_words(client, "replace", [])
+    conflict = _replace_words(client, before, remaining)
+    if conflict is not None:
+        return conflict, EXIT_CONFLICT
     result = _read_back(client, len(remaining), expect_absent=text)
-    result["deleted"] = before[index]["text"]
+    if not result.get("conflict"):
+        result["deleted"] = before[index]["text"]
     return result, EXIT_OK
 
 
@@ -622,6 +652,8 @@ def main(argv=None):
         payload, code = dispatch(client, args)
     except FvError as error:
         payload = {"ok": False, "kind": error.kind, "error": error.message}
+        if error.cause is not None:
+            payload["cause"] = error.cause
         if client is not None:
             payload["endpoint"] = client.endpoint
         emit(payload)

@@ -7,7 +7,7 @@ Item {
   id: root
 
   required property Item anchorItem
-  property QtObject bar: null
+  required property QtObject bar
   property var owner: null
   property int margin: 0
   property int padding: 8
@@ -15,6 +15,9 @@ Item {
   property int contentHeight: Style.space(400)
   property bool open: false
   property Item focusTarget: null
+  // Match KeyboardPanel's Item-only default slot; offscreen must reject a
+  // nonvisual object there just as the real Omarchy bar does.
+  default property alias contentItem: eagerContent.children
   property Component content: null
   property bool contentRequested: false
   readonly property Item loadedContent: contentLoader.item
@@ -53,11 +56,14 @@ Item {
   // Offscreen there is no popup to map; the harness shows the content in place.
   visible: open
 
-  Loader {
-    id: contentLoader
-    active: root.contentRequested || root.open
-    sourceComponent: root.content
-    width: root.contentWidth
-    height: Math.max(1, root.loadedContentHeight)
-  }
+  data: [
+    Item { id: eagerContent },
+    Loader {
+      id: contentLoader
+      active: root.contentRequested || root.open
+      sourceComponent: root.content
+      width: root.contentWidth
+      height: Math.max(1, root.loadedContentHeight)
+    }
+  ]
 }

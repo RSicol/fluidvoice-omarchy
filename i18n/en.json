@@ -10,6 +10,8 @@
   "state.connected": "connected",
   "state.connecting": "Talking to FluidVoice…",
   "state.error": "FluidVoice is not reachable",
+  "state.conflict": "Write conflict",
+  "state.readback": "Write not verified",
   "hint.tunnel": "Is the FluidVoice tunnel running? Start it with: systemctl --user start fluidvoice-tunnel",
   "hint.http": "FluidVoice refused the request. Check the endpoint and the Host port in the plugin settings.",
   "hint.parse": "FluidVoice answered in a way this plugin does not understand. The tested version is 1.6.13.",

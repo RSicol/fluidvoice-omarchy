@@ -14,13 +14,9 @@ import "Model.js" as Model
 KeyboardPanel {
   id: panel
 
-  // anchorItem is required by KeyboardPanel itself and arrives with the
-  // creation below; re-declaring it here would shadow the base property.
-  property QtObject bar: null
+  // KeyboardPanel owns the required anchorItem and bar properties.
   property var settings: ({})
   property string pluginDir: ""
-
-  readonly property var service: fv
 
   property string tab: "words"
   property string query: ""
@@ -49,7 +45,11 @@ KeyboardPanel {
   // A form that is opened again is a new form, even for the same word.
   property int editGeneration: 0
 
-  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  // KeyboardPanel's default slot accepts visual items, not these panel objects.
+  readonly property Commons.Translations translations: Commons.Translations {
+    id: strings
+    directory: Qt.resolvedUrl("i18n")
+  }
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.55)
@@ -204,6 +204,8 @@ KeyboardPanel {
   }
 
   readonly property string metaText: {
+    if (fv.errorKind === "conflict") return strings.t("state.conflict", "Write conflict")
+    if (fv.errorKind === "readback") return strings.t("state.readback", "Write not verified")
     if (fv.hasError) return readable(fv.errorDetail) || strings.t("state.error", "FluidVoice is not reachable")
     if (!fv.statusKnown) return strings.t("state.connecting", "Talking to FluidVoice…")
     if (fv.transport !== "connected") return strings.t("state.error", "FluidVoice is not reachable")
@@ -211,6 +213,7 @@ KeyboardPanel {
   }
 
   readonly property string hintText: {
+    if (fv.errorKind === "conflict" || fv.errorKind === "readback") return readable(fv.errorDetail)
     if (fv.transport === "connection" || fv.transport === "timeout") return strings.t("hint.tunnel", "Is the FluidVoice tunnel running?")
     if (fv.transport === "http") return strings.t("hint.http", "FluidVoice refused the request. Check the endpoint and the Host port in the plugin settings.")
     if (fv.transport === "parse") return strings.t("hint.parse", "FluidVoice answered in a way this plugin does not understand. The tested version is 1.6.13.")
@@ -218,14 +221,14 @@ KeyboardPanel {
     return ""
   }
 
-  Service {
+  readonly property Service service: Service {
     id: fv
     settings: panel.settings
     pluginDir: panel.pluginDir
     editing: panel.formOpen
   }
 
-  Connections {
+  readonly property Connections writeReplies: Connections {
     // The form closes when the editor's own write is confirmed, so a rejected
     // edit keeps the word, weight and aliases the user typed on screen.
     target: fv

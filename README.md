@@ -81,14 +81,15 @@ survive, see below), so they are deliberately read-only for now.
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/RSicol/fluidvoice-omarchy.git --enable --section right
+omarchy plugin add https://github.com/RSicol/fluidvoice-omarchy.git --enable
+omarchy bar move io.github.rsicol.fluidvoice --section right --index 0
 ```
 
-On an Omarchy release with the native shell plugin manager, run this from a
-terminal in the Omarchy session. It adds and enables the plugin in the right
-section. Click **F** to open the dictionary. To move an installed widget,
-drag it or use `omarchy bar move io.github.rsicol.fluidvoice --section right --index 0`.
-`omarchy bar put` does not reposition a widget that is already placed.
+Run these commands in the Omarchy session. The first adds and enables the
+plugin; the second puts it first in the right section. This also works on
+versions of the native manager that do not accept `--section` on `plugin add`.
+Click **F** to open the dictionary. Drag the installed widget or use `bar move`
+to reposition it; `bar put` does not move an already placed widget.
 
 Settings (also in the plugin's entry in `~/.config/omarchy/shell.json`):
 

@@ -20,8 +20,6 @@ KeyboardPanel {
   property var settings: ({})
   property string pluginDir: ""
 
-  readonly property var service: fv
-
   property string tab: "words"
   property string query: ""
   property string editingText: ""
@@ -49,7 +47,11 @@ KeyboardPanel {
   // A form that is opened again is a new form, even for the same word.
   property int editGeneration: 0
 
-  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  // KeyboardPanel's default slot accepts visual items, not these panel objects.
+  readonly property Commons.Translations translations: Commons.Translations {
+    id: strings
+    directory: Qt.resolvedUrl("i18n")
+  }
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.55)
@@ -221,14 +223,14 @@ KeyboardPanel {
     return ""
   }
 
-  Service {
+  readonly property Service service: Service {
     id: fv
     settings: panel.settings
     pluginDir: panel.pluginDir
     editing: panel.formOpen
   }
 
-  Connections {
+  readonly property Connections writeReplies: Connections {
     // The form closes when the editor's own write is confirmed, so a rejected
     // edit keeps the word, weight and aliases the user typed on screen.
     target: fv

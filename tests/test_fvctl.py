@@ -517,6 +517,176 @@ class Timeout(unittest.TestCase):
         self.assertEqual(payload["kind"], "timeout")
 
 
+class ReplacementUpsert(unittest.TestCase):
+    """The fake must model the replacement upsert of the pinned FluidVoice
+    controller (1.6.15, DictionaryAPIController.swift at bfd81e2): an append
+    removes stored entries - and earlier entries of the
+    same request - that carry the incoming id or the same replacement text
+    under the same case-sensitivity setting, and the surviving incoming
+    entries come first. Without this, every test built on the fake would lie
+    about what a real append does. Requests go straight to the fake over HTTP,
+    because the plugin keeps replacement writes read-only.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server, cls.thread, cls.state = fake.serve()
+        cls.endpoint = "http://127.0.0.1:%d" % cls.server.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+
+    def setUp(self):
+        self.state.rules = [
+            {"id": "11111111-1111-4111-8111-111111111111",
+             "triggers": ["kubegruen"], "replacement": "Kubergruen"},
+            {"id": "22222222-2222-4222-8222-222222222222",
+             "triggers": ["an sible"], "replacement": "Ansible", "caseSensitive": True},
+        ]
+
+    def post_rules(self, payload):
+        import urllib.error
+        import urllib.request
+        request = urllib.request.Request(
+            self.endpoint + "/v1/dictionary/replacements",
+            data=json.dumps(payload).encode("utf-8"), method="POST",
+            headers={"Content-Type": "application/json",
+                     "Host": "127.0.0.1:%d" % fake.DEFAULT_API_PORT})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.loads(error.read().decode("utf-8"))
+
+    def stored_rules(self):
+        return [(str(entry.get("id") or ""), str(entry.get("replacement") or ""))
+                for entry in self.state.rule_list()]
+
+    def test_an_append_with_the_same_replacement_replaces_the_stored_rule(self):
+        # The gap this pins: the fake kept a third rule where the pinned
+        # controller keeps two, because "kubergruen" supersedes "Kubergruen".
+        code, payload = self.post_rules({"mode": "append", "entries": [
+            {"triggers": ["anderer ausloser"], "replacement": "kubergruen"}]})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(payload["items"][0]["replacement"], "kubergruen")
+        self.assertTrue(payload["items"][0]["id"])
+        self.assertNotIn("11111111-1111-4111-8111-111111111111",
+                         [item["id"] for item in payload["items"]])
+        self.assertIn(("22222222-2222-4222-8222-222222222222", "Ansible"), self.stored_rules())
+
+    def test_an_append_with_an_existing_id_updates_that_rule(self):
+        code, payload = self.post_rules({"entries": [
+            {"id": "11111111-1111-4111-8111-111111111111",
+             "triggers": ["neu"], "replacement": "Kubergruen Neu"}]})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["count"], 2)
+        # The id a profile points at survives, and the incoming entry leads.
+        self.assertEqual(payload["items"][0]["id"], "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(payload["items"][0]["replacement"], "Kubergruen Neu")
+        self.assertEqual(payload["items"][1]["id"], "22222222-2222-4222-8222-222222222222")
+
+    def test_one_incoming_rule_removes_the_id_match_and_the_replacement_match(self):
+        self.state.rules.append(
+            {"id": "33333333-3333-4333-8333-333333333333",
+             "triggers": ["zahnrad"], "replacement": "Zahnradpumpe"})
+        code, payload = self.post_rules({"entries": [
+            {"id": "11111111-1111-4111-8111-111111111111",
+             "triggers": ["x"], "replacement": "zahnradpumpe"}]})
+        self.assertEqual(code, 200)
+        # The id removes the first stored rule, the replacement removes the
+        # third; only the case-sensitive second rule survives next to the new one.
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(payload["items"][0]["id"], "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(payload["items"][0]["replacement"], "zahnradpumpe")
+        self.assertEqual(payload["items"][1]["id"], "22222222-2222-4222-8222-222222222222")
+
+    def test_a_case_sensitivity_mismatch_keeps_both_rules(self):
+        stored = self.stored_rules()
+        code, payload = self.post_rules({"entries": [
+            {"triggers": ["x"], "replacement": "ansible"}]})
+        self.assertEqual(code, 200)
+        # Stored "Ansible" is case-sensitive, the incoming rule is not, so the
+        # controller does not match them even though the texts are equal.
+        self.assertEqual(payload["count"], 3)
+        self.assertEqual(self.stored_rules(),
+                         [(payload["items"][0]["id"], "ansible")] + stored)
+        code, payload = self.post_rules({"entries": [
+            {"triggers": ["y"], "replacement": "ANSIBLE", "caseSensitive": True}]})
+        self.assertEqual(code, 200)
+        # Both case-sensitive but spelled differently: exact matching keeps both.
+        self.assertEqual(payload["count"], 4)
+        self.assertIs(payload["items"][0]["caseSensitive"], True)
+
+    def test_matching_triggers_alone_do_not_remove_a_rule(self):
+        stored = self.stored_rules()
+        code, payload = self.post_rules({"entries": [
+            {"triggers": ["kubegruen"], "replacement": "EtwAnderes"}]})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["count"], 3)
+        self.assertEqual(self.stored_rules(),
+                         [(payload["items"][0]["id"], "EtwAnderes")] + stored)
+
+    def test_a_later_entry_in_one_request_removes_an_earlier_one(self):
+        code, payload = self.post_rules({"mode": "append", "entries": [
+            {"triggers": ["a"], "replacement": "Duplikat"},
+            {"triggers": ["b"], "replacement": "duplikat"}]})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["count"], 3)
+        self.assertEqual(payload["items"][0]["replacement"], "duplikat")
+
+    def test_incoming_entries_come_first(self):
+        code, payload = self.post_rules({"entries": [
+            {"triggers": ["x"], "replacement": "Neu"}]})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["count"], 3)
+        self.assertEqual(payload["items"][0]["replacement"], "Neu")
+        self.assertEqual([item["id"] for item in payload["items"][1:]],
+                         ["11111111-1111-4111-8111-111111111111",
+                          "22222222-2222-4222-8222-222222222222"])
+
+    def test_an_omitted_id_gets_an_id_that_is_not_reused(self):
+        # The old fake numbered new ids from the current length, so removing a
+        # rule made the next id collide with a stored one. A real UUID never does.
+        self.state.rules = [
+            {"id": "00000000-0000-4000-8000-000000000001",
+             "triggers": ["a"], "replacement": "Alpha"},
+            {"id": "00000000-0000-4000-8000-000000000002",
+             "triggers": ["b"], "replacement": "Beta"},
+        ]
+        code, payload = self.post_rules({"entries": [
+            {"triggers": ["c"], "replacement": "alpha"}]})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["count"], 2)
+        ids = [item["id"] for item in payload["items"]]
+        self.assertEqual(len(ids), len(set(ids)), "ids must stay unique")
+        self.assertEqual(ids[1], "00000000-0000-4000-8000-000000000002")
+        self.assertNotEqual(ids[0], "00000000-0000-4000-8000-000000000001",
+                            "a freed id must not be reused for a new rule")
+
+    def test_replace_mode_with_an_empty_list_clears_the_rules(self):
+        code, payload = self.post_rules({"mode": "replace", "entries": []})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["count"], 0)
+        self.assertEqual(payload["items"], [])
+        self.assertEqual(self.stored_rules(), [])
+
+    def test_an_invalid_entry_is_refused_before_anything_changes(self):
+        stored = self.stored_rules()
+        for payload in ({"entries": [{"triggers": [], "replacement": "X"}]},
+                        {"entries": [{"triggers": ["t"]}]},
+                        {"entries": "nicht liste"}):
+            with self.subTest(payload=payload):
+                code, answer = self.post_rules(payload)
+                self.assertEqual(code, 400)
+                self.assertIn("error", answer)
+                self.assertEqual(self.stored_rules(), stored)
+
+
 class FakeGuards(unittest.TestCase):
     """The fake must refuse exactly what the app refuses, or tests would lie."""
 

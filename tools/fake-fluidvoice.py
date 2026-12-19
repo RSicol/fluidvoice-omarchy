@@ -8,7 +8,10 @@ real app does, so the panel, the helper and the tests can run on any machine:
   * the Host header must be 127.0.0.1:<api-port> (or localhost/[::1]),
   * any request carrying an Origin header is refused as a browser request,
   * unknown routes answer 404, a wrong method answers 405,
-  * a write body is validated before it is applied, like the real controller.
+  * a write body is validated before it is applied, like the real controller,
+  * a replacement append is an upsert, like the FluidVoice 1.6.15 controller:
+    it removes stored rules carrying the incoming id or the same replacement
+    text under the same case-sensitivity setting, and the incoming rules lead.
 
 Every word and rule below is invented. Nothing here is copied from a real
 FluidVoice dictionary.
@@ -61,6 +64,7 @@ class State:
         self.words = [dict(entry) for entry in (words if words is not None else FAKE_WORDS)]
         self.rules = [dict(entry) for entry in (rules if rules is not None else FAKE_RULES)]
         self.requests = []
+        self.rule_id_number = 0
 
     def record(self, method, path):
         with self.lock:
@@ -124,6 +128,7 @@ class State:
         with self.lock:
             if mode == "replace":
                 self.rules = []
+            incoming = []
             for entry in entries:
                 replacement = str(entry.get("replacement") or "").strip()
                 triggers = entry.get("triggers")
@@ -133,15 +138,57 @@ class State:
                     "triggers": [str(trigger).strip() for trigger in triggers if str(trigger).strip()],
                     "replacement": replacement,
                 }
-                # An id that comes back is kept: the pronunciation profiles point at it.
-                if entry.get("id"):
-                    item["id"] = str(entry["id"])
-                else:
-                    item["id"] = "00000000-0000-4000-8000-%012d" % (len(self.rules) + 1)
                 if entry.get("caseSensitive") is not None:
                     item["caseSensitive"] = entry["caseSensitive"] is True
-                self.rules.append(item)
+                incoming_id = str(entry["id"]) if entry.get("id") else None
+                # The pinned 1.6.15 controller upserts on append: the incoming
+                # rule removes stored entries, and earlier entries of the same
+                # request, that carry its id or the same replacement text under
+                # the same case-sensitivity setting (DictionaryAPIController.swift
+                # at bfd81e2). An id a profile points at survives
+                # when the incoming rule carries it.
+                self.rules = [existing for existing in self.rules
+                              if not rule_superseded(existing, incoming_id, item)]
+                incoming = [earlier for earlier in incoming
+                            if not rule_superseded(earlier, incoming_id, item)]
+                item["id"] = incoming_id if incoming_id is not None else self._next_rule_id(incoming)
+                incoming.append(item)
+            # The controller prepends the surviving incoming entries.
+            self.rules = incoming + self.rules
             return [normalize_rule(entry) for entry in self.rules]
+
+    def _next_rule_id(self, incoming):
+        # Never reuse a number, even a freed one: a real UUID is always fresh,
+        # and reusing an id could re-link an orphaned pronunciation profile.
+        used = {str(rule.get("id") or "") for rule in self.rules}
+        used.update(str(rule.get("id") or "") for rule in incoming)
+        while True:
+            self.rule_id_number += 1
+            candidate = "00000000-0000-4000-8000-%012d" % self.rule_id_number
+            if candidate not in used:
+                return candidate
+
+
+def rule_superseded(existing, incoming_id, incoming_item):
+    """True when an incoming rule replaces ``existing``.
+
+    The pinned 1.6.15 controller removes a stored entry when the incoming rule
+    carries its id, or when both have the same case-sensitivity setting and the
+    same replacement text under that setting (DictionaryAPIController.swift at
+    bfd81e2). The lower-case comparison stands in for Swift's
+    caseInsensitiveCompare; its Unicode edge cases are not modelled.
+    """
+    if incoming_id is not None and str(existing.get("id") or "") == incoming_id:
+        return True
+    existing_case_sensitive = bool(existing.get("caseSensitive"))
+    incoming_case_sensitive = bool(incoming_item.get("caseSensitive"))
+    if existing_case_sensitive != incoming_case_sensitive:
+        return False
+    existing_text = str(existing.get("replacement") or "")
+    incoming_text = str(incoming_item.get("replacement") or "")
+    if existing_case_sensitive:
+        return existing_text == incoming_text
+    return existing_text.lower() == incoming_text.lower()
 
 
 def normalize_aliases(aliases, word):

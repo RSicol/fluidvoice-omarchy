@@ -1,32 +1,42 @@
 # FluidVoice dictionary for Omarchy
 
 Edit the **custom words of FluidVoice on a Mac** from the Omarchy bar. The bar
-shows an **F** glyph; a click opens a small editor: read, search, add, edit and
-delete the words the dictation engine keeps mis-hearing, and list the instant
-replacements read-only. It also works when FluidVoice runs on the same machine -
-the endpoint is configurable.
+shows an **F** glyph; a click opens the panel: a category sidebar mirrors
+FluidVoice's own areas (Activity, Configure, Use, plus general settings), and
+the panel reads, searches, adds, edits and deletes the words the dictation
+engine keeps mis-hearing, and lists the instant replacements read-only. The
+custom dictionary is the only area FluidVoice's Local API can be read and
+written from here - every other area shows an honest "not remotely
+configurable today" status instead of fields it cannot reach. It also works
+when FluidVoice runs on the same machine - the endpoint is configurable.
 
 ![The panel, rendered from this repository's QML](preview.png)
 
 *The screenshot is `tests/render_preview.py` rendering this plugin's own QML
-against `tools/fake-fluidvoice.py` at an earlier commit, so it is illustrative of
-the layout and the states (its Replacements counter predates the read at panel
-open), not someone's dictionary; the panel's hero glyph now also draws its badge
-frame. Words shown are invented.*
+against `tools/fake-fluidvoice.py` at an earlier commit - before the category
+sidebar was added - so it is illustrative of the dictionary view and its states
+(it shows the two tabs as the full panel), not someone's dictionary and not the
+current layout; the panel's hero glyph now also draws its badge frame. Words
+shown are invented.*
 
 ## What it does
 
 | | |
 |---|---|
 | Bar icon | F glyph in the bar section you place it in. One health check at shell start decides its state: full strength when FluidVoice answered - also when it answered with a refusal, because the tooltip then says it refuses the request and to check the endpoint and the port - dimmed only when it gave no answer at all, and full strength with a "not checked yet" tooltip before the first check. |
-| Panel | Words: search, add (with weight and aliases), edit, delete behind a confirmation. Replacements: read-only list. |
+| Panel | A left sidebar lists FluidVoice's areas (Dashboard, History, Stats, Speech and AI, Custom Dictionary, Command Mode, File Transcription, Fluid Meet, General settings). The Custom Dictionary is the editable area: search, add (with weight and aliases), edit, delete behind a confirmation. The other areas show why they are not connected, and where the FluidVoice 1.6.15 source documents the native settings, that information - labelled as source information, never as live values. |
+| Review basket | "Review changes" collects what the dictionary forms hold - a half-typed new word, an edit still open, a save on its way - so you can see planned changes before they are applied. It never writes anything by itself. |
 | Writes | The panel uses the list FluidVoice returns. A changed count, a missing or lingering word, or a mismatch in edited fields is reported as a conflict; normal alias normalization is not a conflict. If the read-back fails, the panel leaves the last known list in place and asks you to refresh before trying again. |
 | Limits | 256 custom words (the model's own limit), reflected in the counter and enforced before writing. |
 
-**Not in this version:** writing instant replacements, transcription history,
-meetings, starting or stopping a recording, model switching. Replacements are
-destructive to write (FluidVoice replaces the entire list and their ids must
-survive, see below), so they are deliberately read-only for now.
+**Not in this version:** writing instant replacements, and remote access to any
+area other than the custom dictionary - transcription history, meetings, stats,
+devices, providers, accounts and hotkeys stay on the Mac, and the panel says so
+per area instead of pretending. Replacements are destructive to write
+(FluidVoice replaces the entire list and their ids must survive, see below), so
+they are deliberately read-only for now. The status pages' source information
+quotes the FluidVoice 1.6.15 source (commit `bfd81e2`) and describes native
+settings the plugin never reads or writes.
 
 ## Requirements
 
@@ -35,6 +45,11 @@ survive, see below), so they are deliberately read-only for now.
    FluidVoice 1.6.15 binds both IPv4 and IPv6 loopback addresses. Version
    1.6.13 was observed binding a wildcard socket but rejecting non-loopback
    peers. Do not rely on a remote TCP connection to the API port itself.
+   Source note: in the FluidVoice 1.6.15 source the server reads
+   `LocalAPIEnabled` and `LocalAPIPort` at app start (`LocalAPIModels.swift`,
+   started from `AppDelegate`), and no visible UI binding for it was found in
+   that commit - if the endpoint does not answer, check how your version exposes
+   the Fluid Server setting.
 2. **A loopback endpoint on the machine running Omarchy.** On the same Mac
    nothing else is needed. Across machines, forward the port over SSH so the API
    still sees a loopback peer:
@@ -198,9 +213,9 @@ FLUIDVOICE_API=http://127.0.0.1:47833 bin/fvctl.py words list
 |---|---|
 | `manifest.json` | Plugin manifest (`bar-widget`, entry point `BarWidget.qml`) |
 | `BarWidget.qml` | Bar icon, tooltip, open/close, hosts the panel |
-| `FluidVoicePanel.qml` | The popup: tabs, search, word rows, editor, confirmation |
+| `FluidVoicePanel.qml` | The popup: area sidebar, search, word rows, editor, confirmation, review basket and the honest status pages |
 | `Service.qml` | State and the helper process calls |
-| `Model.js` | Reply parsing, filtering, validation, the glyph paths |
+| `Model.js` | Reply parsing, filtering, validation, the area catalog, the review basket, the glyph paths |
 | `FvGlyph.qml` | Draws the F badge from those paths |
 | `icons/fluidvoice.svg` | The same glyph as SVG, for packaging and docs |
 | `bin/fvctl.py` | The only thing that speaks HTTP: one JSON line per call |

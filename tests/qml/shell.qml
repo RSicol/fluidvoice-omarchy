@@ -76,7 +76,17 @@ ShellRoot {
     BarWidget {
       id: widget
       bar: fakeBar
-      settings: ({})
+      // The fake has to be the origin from the moment of creation. The Service
+      // probes its configured endpoint in Component.onCompleted - before any
+      // test step runs - and with empty settings that endpoint falls back to
+      // the plugin's real default port, so on a machine where FluidVoice really
+      // listens there the start-up probe would reach the real service. Point the
+      // settings at the fake here; the placeholder keeps even a misconfigured
+      // run (no FLUIDVOICE_TEST_ENDPOINT) off the real port.
+      settings: ({
+        baseUrl: harness.endpoint === "" ? "http://127.0.0.1:1" : harness.endpoint,
+        apiPort: 47733
+      })
     }
 
     // The bar's own lookup: the icon button is the child that carries a tooltip.
@@ -238,18 +248,13 @@ ShellRoot {
 
       if (step === 1) {
         // setOpen() is what the panel calls when it opens; it refreshes too.
-        // The shell-start health probe may still be finishing against the
-        // default endpoint, so ask again until the configured one answered.
+        // The widget was created pointed at the fake - its settings binding
+        // carries the test endpoint - so the shell-start health probe already
+        // asks the fake. Wait for the probes and the words read to settle, then
+        // read the state they produced; the version must be the fake's.
         if (widget.service.busy) return
         if (widget.service.reachable !== true || words().length !== 3) {
           widget.refresh()
-          return
-        }
-        // The words reply can land before the health probe that started at
-        // shell start (against the default endpoint) finishes, so ask again
-        // until the configured endpoint has answered with its version.
-        if (widget.service.version === "") {
-          widget.service.refreshStatus()
           return
         }
         var loaded = widget.service
@@ -1063,6 +1068,18 @@ ShellRoot {
       // native settings, that information labelled as source information.
       if (step === 65) {
         var panel = widget.panel
+        // Earlier steps intentionally leave drafts behind: the failed add in
+        // step 38 keeps its word and weight in the form, and the unconfirmed
+        // write in step 63 leaves the Ansible edit open. The basket must show
+        // whatever the forms hold, so this tour starts from a clean state and
+        // tests the basket's own behaviour from there.
+        panel.cancelEdit()
+        var cleanAdd = harness.addForm()
+        if (cleanAdd.length === 3) {
+          cleanAdd[0].text = ""
+          cleanAdd[1].text = ""
+          cleanAdd[2].text = ""
+        }
         check("the panel opens on the Custom Dictionary", panel.area, "dictionary")
         var navIds = ["dashboard", "history", "stats", "speech", "dictionary", "command", "file", "meet", "general"]
         var navCount = 0

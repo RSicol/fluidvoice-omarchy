@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "author": "RSicol",
   "license": "MIT",
-  "description": "Edit the custom words of FluidVoice running on a Mac, from the Omarchy bar. Reads the dictionary through the FluidVoice Local API over a loopback endpoint, adds, edits and deletes words, and lists the instant replacements read-only.",
+  "description": "The FluidVoice settings panel on the Omarchy bar: a category sidebar mirrors FluidVoice's areas, the custom dictionary is read, searched, added, edited and deleted through the FluidVoice Local API over a loopback endpoint, replacements are listed read-only, and every other area shows an honest status instead of fields it cannot reach.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "FluidVoice",
-    "description": "The custom words of FluidVoice on a Mac: read, search, add, edit, delete. Replacements are listed read-only.",
+    "description": "FluidVoice on a Mac from the bar: an area sidebar with the editable custom dictionary (read, search, add, edit, delete), read-only replacements, a review basket, and honest status pages for the areas the Local API cannot reach yet.",
     "category": "Productivity",
     "allowMultiple": false,
     "defaultSection": "right",

@@ -258,3 +258,134 @@ test("the glyph is our own square badge and letter, drawn from the same paths as
   assert.deepEqual(boundingBox([badge[1]]), [5, 5, 19, 19])
   assert.deepEqual(boundingBox(letter), [9, 7, 18, 18])
 })
+// -- Design B: the area catalog, its source information and the review basket --
+//
+// The captain's design choice (card-141e5372): a category sidebar mirroring
+// FluidVoice's own areas, with the custom dictionary as the only editable area
+// and an honest status everywhere else. These tests pin the catalog the panel
+// renders, the source information the first mate confirmed against the
+// FluidVoice 1.6.15 source (commit bfd81e2), and the basket's rules.
+
+test("the catalog lists the nine areas the design names, grouped as the captain asked", () => {
+  const areas = Model.areaList()
+  assert.deepEqual(areas.map((area) => area.id), [
+    "dashboard", "history", "stats", "speech", "dictionary", "command", "file", "meet", "general"
+  ])
+  // Activity: Dashboard, History, Stats. Configure: Speech and AI, Custom
+  // Dictionary. Use: Command Mode, File Transcription, Fluid Meet. Plus the
+  // general settings the captain asked for.
+  assert.deepEqual(Model.areaList().filter((a) => a.group === "activity").map((a) => a.id),
+    ["dashboard", "history", "stats"])
+  assert.deepEqual(Model.areaList().filter((a) => a.group === "configure").map((a) => a.id),
+    ["speech", "dictionary"])
+  assert.deepEqual(Model.areaList().filter((a) => a.group === "use").map((a) => a.id),
+    ["command", "file", "meet"])
+  assert.deepEqual(Model.areaList().filter((a) => a.group === "settings").map((a) => a.id),
+    ["general"])
+  assert.deepEqual(Model.areaGroups(), ["activity", "configure", "use", "settings"])
+  // Only the dictionary has routes in the 1.6.15 Local API; everything else
+  // must stay an honest status, never a field.
+  assert.deepEqual(areas.filter((area) => area.supported).map((area) => area.id), ["dictionary"])
+  assert.equal(Model.areaById("dictionary").supported, true)
+  assert.equal(Model.areaById("history").supported, false)
+  assert.equal(Model.areaById("nope"), null)
+})
+
+test("the source notes quote the pinned source and never invent product values", () => {
+  // Speech and AI: the three settings the first mate confirmed.
+  const speech = Model.sourceNotesFor("speech")
+  assert.equal(speech.length, 3)
+  assert.ok(speech.some((n) => n.label === "Faster Long Dictation" && /Parakeet/.test(n.detail)))
+  assert.ok(speech.some((n) => n.label === "Screen context" && /isAvailable/.test(n.detail)))
+  assert.ok(speech.some((n) => n.label === "Private AI context" && /2048-8192/.test(n.detail)))
+  // File Transcription: diarization, speaker count, the shared preview field
+  // and the first-use download hint. Speech and File Transcription share the
+  // preview store field, so it is named as shared, not duplicated.
+  const file = Model.sourceNotesFor("file")
+  assert.equal(file.length, 4)
+  assert.ok(file.some((n) => n.label === "Speaker diarization"))
+  assert.ok(file.some((n) => n.label === "Expected speaker count" && /0 = auto, or 2-8/.test(n.detail)))
+  assert.ok(file.some((n) => n.label === "Transcription preview" && /shared store field with Speech and AI/.test(n.detail)))
+  // Fluid Meet: the two integration bools stay separate entries (SettingsStore
+  // 2031-2050, MeetingAgentIntegrations 67-76), the recording source is stored
+  // with the last applied setting and published via Notification
+  // (SettingsStore 2121-2169), and the meeting draft needs its checks
+  // (MeetingRecordingSettings 182-227).
+  const meet = Model.sourceNotesFor("meet")
+  assert.equal(meet.length, 5)
+  const meetingAccess = meet.find((n) => n.label === "Meeting access")
+  const agentSharing = meet.find((n) => n.label === "FluidServe agent sharing")
+  assert.ok(meetingAccess && agentSharing, "both bools are listed")
+  assert.notEqual(meetingAccess, agentSharing)
+  assert.ok(/separate bool/.test(agentSharing.detail) && /not the Local API switch/.test(agentSharing.detail))
+  assert.ok(meet.some((n) => n.label === "Meeting recording source" && /Notification/.test(n.detail)))
+  assert.ok(meet.some((n) => n.label === "Meeting microphone and language" && /Parakeet-v3/.test(n.detail)))
+  // General: the Fluid Server facts (LocalAPIModels 8-22), direct audio
+  // recording is constant true and not a setting (SettingsStore 2071-2076),
+  // and the visualizer ranges differ between UI and store.
+  const general = Model.sourceNotesFor("general")
+  assert.equal(general.length, 9)
+  assert.ok(general.some((n) => n.label === "Fluid Server (Local API)" && /LocalAPIEnabled and LocalAPIPort/.test(n.detail)))
+  assert.ok(general.some((n) => n.label === "Direct audio recording" && /constant true in 1.6.15, not a setting/.test(n.detail)))
+  assert.ok(general.some((n) => n.label === "Visualizer Sensitivity" && /UI 0.01-0.8/.test(n.detail) && /store range 0-0.95/.test(n.detail)))
+  // Areas without confirmed native settings carry none, and the supported
+  // dictionary area is not given source notes of its own.
+  for (const id of ["dashboard", "history", "stats", "command", "dictionary", "unknown"]) {
+    assert.deepEqual(Model.sourceNotesFor(id), [])
+  }
+  // Every note names its source file and line range, so a reader can check it.
+  for (const id of ["speech", "file", "meet", "general"]) {
+    for (const note of Model.sourceNotesFor(id)) {
+      assert.ok(note.label.length > 0 && note.detail.length > 0)
+      assert.match(note.source, /\.swift:\d+/)
+    }
+  }
+})
+
+test("the area search matches labels and details, case-insensitively", () => {
+  const notes = Model.sourceNotesFor("file")
+  assert.equal(Model.filterSourceNotes(notes, "").length, 4)
+  assert.equal(Model.filterSourceNotes(notes, "diarization").length, 2)
+  assert.equal(Model.filterSourceNotes(notes, "SPEAKER COUNT").length, 1)
+  assert.equal(Model.filterSourceNotes(notes, "200 MB").length, 0)
+  assert.equal(Model.noteMatches(null, "x"), false)
+})
+
+test("the review basket collects form drafts, changed edits and saves on their way", () => {
+  // An empty form is no draft.
+  assert.deepEqual(Model.basketRows({}, null, []), [])
+  assert.deepEqual(Model.basketRows(null, null, null), [])
+  // A typed word with weight and an alias line becomes one add entry.
+  const added = Model.basketRows({ text: "Wort", weight: "1.4", aliases: "a, b" }, null, [])
+  assert.equal(added.length, 1)
+  assert.equal(added[0].kind, "add")
+  assert.equal(added[0].word, "Wort")
+  assert.equal(added[0].detail, "1.4 · a, b")
+  assert.equal(added[0].state, "draft")
+  // An edit form that still holds its stored values is not a draft.
+  const stored = { text: "A", weight: 1.333, aliases: ["x"] }
+  assert.deepEqual(Model.basketRows(null, { ...stored, draftWord: "A", draftWeight: "1.333", draftAliases: "x" }, []), [])
+  // A changed edit is one draft entry pointing at the new word.
+  const edited = Model.basketRows(null, { ...stored, draftWord: "B", draftWeight: "2", draftAliases: "y" }, [])
+  assert.equal(edited.length, 1)
+  assert.equal(edited[0].kind, "edit")
+  assert.equal(edited[0].word, "A")
+  assert.equal(edited[0].detail, "→ B · 2 · y")
+  // The matching pending save turns the same entry into "being applied", not a
+  // second row.
+  const sending = Model.basketRows(null,
+    { ...stored, draftWord: "B", draftWeight: "2", draftAliases: "y" },
+    [{ word: "A", draftWord: "B" }])
+  assert.equal(sending.length, 1)
+  assert.equal(sending[0].state, "sending")
+  // A pending save whose form is gone still shows as being applied.
+  const orphan = Model.basketRows(null, null, [{ word: "C", draftWord: "D", weight: "3", aliases: "p" }])
+  assert.equal(orphan.length, 1)
+  assert.equal(orphan[0].word, "C")
+  assert.equal(orphan[0].detail, "→ D · 3 · p")
+  assert.equal(orphan[0].state, "sending")
+  // Aliases arrive as a raw line or as the stored list; both are one list.
+  assert.deepEqual(Model.aliasInput("a, b"), ["a", "b"])
+  assert.deepEqual(Model.aliasInput(["a", "b"]), ["a", "b"])
+  assert.equal(Model.basketDetail("", "  "), "")
+})

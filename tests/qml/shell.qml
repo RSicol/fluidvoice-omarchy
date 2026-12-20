@@ -76,7 +76,17 @@ ShellRoot {
     BarWidget {
       id: widget
       bar: fakeBar
-      settings: ({})
+      // The fake has to be the origin from the moment of creation. The Service
+      // probes its configured endpoint in Component.onCompleted - before any
+      // test step runs - and with empty settings that endpoint falls back to
+      // the plugin's real default port, so on a machine where FluidVoice really
+      // listens there the start-up probe would reach the real service. Point the
+      // settings at the fake here; the placeholder keeps even a misconfigured
+      // run (no FLUIDVOICE_TEST_ENDPOINT) off the real port.
+      settings: ({
+        baseUrl: harness.endpoint === "" ? "http://127.0.0.1:1" : harness.endpoint,
+        apiPort: 47733
+      })
     }
 
     // The bar's own lookup: the icon button is the child that carries a tooltip.
@@ -238,18 +248,13 @@ ShellRoot {
 
       if (step === 1) {
         // setOpen() is what the panel calls when it opens; it refreshes too.
-        // The shell-start health probe may still be finishing against the
-        // default endpoint, so ask again until the configured one answered.
+        // The widget was created pointed at the fake - its settings binding
+        // carries the test endpoint - so the shell-start health probe already
+        // asks the fake. Wait for the probes and the words read to settle, then
+        // read the state they produced; the version must be the fake's.
         if (widget.service.busy) return
         if (widget.service.reachable !== true || words().length !== 3) {
           widget.refresh()
-          return
-        }
-        // The words reply can land before the health probe that started at
-        // shell start (against the default endpoint) finishes, so ask again
-        // until the configured endpoint has answered with its version.
-        if (widget.service.version === "") {
-          widget.service.refreshStatus()
           return
         }
         var loaded = widget.service
@@ -1053,8 +1058,163 @@ ShellRoot {
         var ansible = harness.wordByText("Ansible")
         check("Refresh reads what was saved", ansible ? ansible.weight : "missing", 2.0)
         checkTrue("the read clears the unconfirmed message", !widget.service.hasError)
-        harness.tally()
         step = 65
+        return
+      }
+
+      // Design B: the area sidebar, the honest status pages and the review
+      // basket. The dictionary stays the only editable area; every other area
+      // shows why it is not connected, and where the pinned source documents
+      // native settings, that information labelled as source information.
+      if (step === 65) {
+        var panel = widget.panel
+        // Earlier steps intentionally leave drafts behind: the failed add in
+        // step 38 keeps its word and weight in the form, and the unconfirmed
+        // write in step 63 leaves the Ansible edit open. The basket must show
+        // whatever the forms hold, so this tour starts from a clean state and
+        // tests the basket's own behaviour from there.
+        panel.cancelEdit()
+        var cleanAdd = harness.addForm()
+        if (cleanAdd.length === 3) {
+          cleanAdd[0].text = ""
+          cleanAdd[1].text = ""
+          cleanAdd[2].text = ""
+        }
+        check("the panel opens on the Custom Dictionary", panel.area, "dictionary")
+        var navIds = ["dashboard", "history", "stats", "speech", "dictionary", "command", "file", "meet", "general"]
+        var navCount = 0
+        for (var i = 0; i < navIds.length; i++) {
+          if (harness.namedItem("areaNav-" + navIds[i]) !== null) navCount++
+        }
+        check("the sidebar lists all nine areas", navCount, 9)
+        var dictionaryNav = harness.namedItem("areaNav-dictionary")
+        checkTrue("the dictionary is marked as the current area",
+          dictionaryNav !== null && dictionaryNav.selected === true)
+        var statusPage = harness.namedItem("areaStatusPage")
+        checkTrue("the status page stays hidden in the dictionary",
+          statusPage === null || !harness.shown(statusPage))
+        check("the review basket starts empty", panel.basketCount, 0)
+        step = 66
+        return
+      }
+
+      if (step === 66) {
+        var historyNav = harness.namedItem("areaNav-history")
+        checkTrue("the History nav button exists", historyNav !== null)
+        historyNav.clicked()
+        check("clicking History opens that area", widget.panel.area, "history")
+        var status = harness.namedItem("areaStatusPage")
+        checkTrue("the status page is shown", status !== null && harness.shown(status))
+        var badgeText = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text !== undefined
+            && String(item.text) === strings.t("status.notLinked", "Not remotely configurable today")
+        })
+        checkTrue("the badge says the area is not remotely configurable",
+          badgeText !== null && harness.shown(badgeText))
+        var title = harness.namedItem("areaTitle")
+        check("the status page is titled with the area",
+          title !== null ? title.text : "", strings.t("area.history", "History"))
+        var hint = harness.namedItem("areaHintText")
+        checkTrue("History says its data stays on the Mac",
+          hint !== null && harness.shown(hint) && String(hint.text).indexOf("stays on the Mac") >= 0)
+        var wordsTab = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text !== undefined && item.selected !== undefined
+            && String(item.text).indexOf(strings.t("tab.words", "Words")) === 0
+        })
+        checkTrue("the dictionary tabs are hidden outside the dictionary",
+          wordsTab !== null && !harness.shown(wordsTab))
+        check("the search box switches to area search", harness.searchField().placeholderText,
+          strings.t("field.searchArea", "Search settings in this area"))
+        step = 67
+        return
+      }
+
+      if (step === 67) {
+        harness.namedItem("areaNav-file").clicked()
+        check("clicking File Transcription opens that area", widget.panel.area, "file")
+        check("the file area lists its four source notes", widget.panel.shownNotes.length, 4)
+        var notesHeader = harness.namedItem("areaNotesHeader")
+        checkTrue("the notes are labelled as source information",
+          notesHeader !== null && harness.shown(notesHeader)
+            && String(notesHeader.text).indexOf("source information") >= 0)
+        var speaker = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text !== undefined && String(item.text) === "Speaker diarization"
+        })
+        checkTrue("a source note names its native setting", speaker !== null && harness.shown(speaker))
+        var noteSource = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text !== undefined && String(item.text).indexOf("FileTranscriptionView.swift:315-343") >= 0
+        })
+        checkTrue("a source note names its source", noteSource !== null && harness.shown(noteSource))
+        step = 68
+        return
+      }
+
+      if (step === 68) {
+        var search = harness.searchField()
+        search.text = "diarization"
+        check("the area search filters the source notes", widget.panel.visibleNotes.length, 2)
+        search.text = "zzz-no-match"
+        var searchEmpty = harness.namedItem("areaSearchEmpty")
+        checkTrue("a search without a match says so",
+          searchEmpty !== null && harness.shown(searchEmpty))
+        harness.namedItem("areaNav-meet").clicked()
+        check("switching areas clears the search", harness.searchField().text, "")
+        check("Fluid Meet is open", widget.panel.area, "meet")
+        check("Fluid Meet lists its five source notes", widget.panel.shownNotes.length, 5)
+        var agentSharing = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text !== undefined && String(item.text) === "FluidServe agent sharing"
+        })
+        var meetingAccess = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text !== undefined && String(item.text) === "Meeting access"
+        })
+        checkTrue("FluidServe agent sharing is its own entry, not merged with Meeting access",
+          agentSharing !== null && meetingAccess !== null && agentSharing !== meetingAccess)
+        step = 69
+        return
+      }
+
+      if (step === 69) {
+        harness.namedItem("areaNav-dictionary").clicked()
+        checkTrue("back in the dictionary the words are shown", widget.panel.filteredWords.length > 0)
+        var addFields = harness.addForm()
+        checkTrue("the add form is the last three fields", addFields.length === 3)
+        addFields[0].text = "PruefkorbWort"
+        check("the typed word becomes a basket entry", widget.panel.basketCount, 1)
+        var toggle = harness.namedItem("reviewToggle")
+        checkTrue("the footer offers the review basket", toggle !== null)
+        checkTrue("the toggle counts the drafts", String(toggle.text).indexOf("(1)") >= 0)
+        toggle.clicked()
+        checkTrue("the review basket opens", widget.panel.reviewOpen === true)
+        var reviewPanel = harness.namedItem("reviewPanel")
+        checkTrue("the review basket is shown", reviewPanel !== null && harness.shown(reviewPanel))
+        var rowWord = harness.findChild(widget.panel.loadedContent, function(item) {
+          return item.text !== undefined && String(item.text) === "PruefkorbWort"
+        })
+        checkTrue("the basket shows the typed word", rowWord !== null && harness.shown(rowWord))
+        var reviewEmpty = harness.namedItem("reviewEmpty")
+        checkTrue("a filled basket has no empty state",
+          reviewEmpty !== null && !harness.shown(reviewEmpty))
+        addFields[0].text = ""
+        check("clearing the form empties the basket", widget.panel.basketCount, 0)
+        checkTrue("the empty basket says so",
+          reviewEmpty !== null && harness.shown(reviewEmpty))
+        toggle.clicked()
+        checkTrue("the review basket closes again", widget.panel.reviewOpen === false)
+        step = 70
+        return
+      }
+
+      if (step === 70) {
+        var panel = widget.panel
+        panel.beginEdit(harness.wordByText("Ansible"))
+        panel.draftWord = "Andible"
+        check("an open edit with a change joins the basket", panel.basketCount, 1)
+        panel.draftWord = "Ansible"
+        check("reverting the edit leaves the basket", panel.basketCount, 0)
+        panel.cancelEdit()
+        checkTrue("the dictionary still works after the tour", panel.filteredWords.length > 0)
+        harness.tally()
+        step = 71
         return
       }
     }

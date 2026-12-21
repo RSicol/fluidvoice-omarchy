@@ -1,0 +1,339 @@
+#!/bin/bash
+# skydive - guarded launcher for LocalDive v0.2.5 with the local Champion model.
+#
+# An agent commands narrow, local GUI tasks on this Mac. Every run passes
+# fresh positive guards before LocalDive sees the goal; anything unclear or
+# unverified aborts without input. No cloud, no microphone, no MCP, no
+# arbitrary pass-through: --yolo is never passed, and goals that touch
+# sensitive or system-wide actions are refused before LocalDive starts.
+#
+# Usage:
+#   skydive check
+#   skydive run --app <AppName> --goal "<goal>" [--dry-run] [--quiet]
+#
+# Exit codes:
+#   0   success (a run execs LocalDive, whose own codes then apply)
+#   2   usage error
+#   10  a guard refused the run; the reason is on stderr
+#
+# The install and the safety model are documented in RUNBOOK.md next to this
+# script. This file's source of truth is setup/localdive/skydive in the
+# project repository; keep the installed copy in sync after updates.
+
+set -u
+
+VERSION_PIN="0.2.5"
+CHAMPION_MODEL="mlx-community--Qwen4-35B-A3B-oQ8e-mtp"
+BASE_URL="http://127.0.0.1:8000/v1"
+OMLX_MODELS_URL="http://127.0.0.1:8000/v1/models"
+GOAL_MAX=200
+EXIT_USAGE=2
+EXIT_GUARD=10
+
+die() {
+  printf 'skydive: ABORT: %s\n' "$*" >&2
+  exit "$EXIT_GUARD"
+}
+
+usage() {
+  cat >&2 <<'EOF'
+skydive - guarded launcher for LocalDive v0.2.5 with the local Champion model.
+
+Usage:
+  skydive check                                  run all environment guards, change nothing
+  skydive run --app NAME --goal TEXT [--dry-run] [--quiet]
+
+Guards (fresh and positive; any doubt aborts without input):
+  LocalDive version pin, config integrity (every model role on the local
+  Champion model over loopback, safety values locked), oMLX reachable on
+  loopback and listing Champion, screen session unlocked, target app running,
+  frontmost and holding an on-screen window, goal narrow (length cap, deny
+  list, no URLs, paths or shell metacharacters).
+
+See RUNBOOK.md for the install, the verification and the undo.
+EOF
+}
+
+CMD="${1:-}"
+[ $# -gt 0 ] && shift
+
+case "$CMD" in
+  check) ;;
+  run) ;;
+  "" | -h | --help | help) usage; exit "$EXIT_USAGE" ;;
+  *) usage; die "unknown command: $CMD" ;;
+esac
+
+APP=""
+GOAL=""
+DRY_RUN=""
+QUIET=""
+
+if [ "$CMD" = "run" ]; then
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --app)
+        [ $# -ge 2 ] || die "--app needs a value"
+        APP="$2"
+        shift 2
+        ;;
+      --goal)
+        [ $# -ge 2 ] || die "--goal needs a value"
+        GOAL="$2"
+        shift 2
+        ;;
+      --dry-run)
+        DRY_RUN=1
+        shift
+        ;;
+      --quiet)
+        QUIET=1
+        shift
+        ;;
+      *)
+        usage
+        die "unknown option for run: $1"
+        ;;
+    esac
+  done
+  if [ -z "$APP" ]; then usage; die "--app is required"; fi
+  if [ -z "$GOAL" ]; then usage; die "--goal is required"; fi
+fi
+
+# Resolve the pinned LocalDive install and reuse its venv python for the
+# launcher's own checks, so the checks run in the same pinned environment.
+LOCALDIVE="$(command -v localdive 2>/dev/null)" || true
+[ -n "$LOCALDIVE" ] || die "localdive is not on PATH; see RUNBOOK.md"
+LD_REAL="$(readlink -f "$LOCALDIVE" 2>/dev/null)" || die "cannot resolve the localdive path"
+PY="$(dirname "$LD_REAL")/python"
+if [ ! -x "$PY" ]; then
+  PY="$(dirname "$LD_REAL")/python3"
+fi
+if [ ! -x "$PY" ]; then
+  PY="$HOME/.local/share/uv/tools/localdive/bin/python"
+fi
+[ -x "$PY" ] || die "no python found in the LocalDive venv ($LD_REAL)"
+
+# oMLX on loopback must answer and list the Champion model (positive check).
+# The URL is a literal loopback address; no other endpoint is ever contacted.
+MODELS_JSON="$(curl -sf --max-time 8 "$OMLX_MODELS_URL")" \
+  || die "oMLX not reachable at $OMLX_MODELS_URL (loopback)"
+printf '%s' "$MODELS_JSON" | grep -q "\"$CHAMPION_MODEL\"" \
+  || die "Champion model $CHAMPION_MODEL is not listed by oMLX"
+
+# All remaining guards in one pass inside the pinned venv python.
+"$PY" - "$CMD" "$APP" "$GOAL" "$VERSION_PIN" "$CHAMPION_MODEL" "$BASE_URL" "$GOAL_MAX" <<'PYEOF'
+"""Fresh positive guards for skydive; runs in the LocalDive venv python."""
+
+import importlib.metadata
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+cmd, app, goal, version_pin, champion, base_url, goal_max = sys.argv[1:8]
+goal_max = int(goal_max)
+failures: list[str] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    if ok:
+        print(f"ok: {name}")
+    else:
+        print(f"FAIL: {name}: {detail}", file=sys.stderr)
+        failures.append(name)
+
+
+def expect(name: str, actual: object, expected: object) -> None:
+    check(name, actual == expected, f"got {actual!r}, expected {expected!r}")
+
+
+# 1. The pinned version is the one that was verified.
+try:
+    installed = importlib.metadata.version("localdive")
+except importlib.metadata.PackageNotFoundError:
+    installed = None
+check("localdive version pin", installed == version_pin,
+      f"installed {installed!r}, expected {version_pin!r}")
+
+# 2. Config integrity: every model role on the local Champion model over
+#    loopback, no API keys, and the safety values locked as approved.
+config = None
+config_error = ""
+try:
+    from platformdirs import user_config_dir
+
+    config_path = Path(user_config_dir("localdive")) / "config.toml"
+    config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+except Exception as error:  # noqa: BLE001 - any read/parse problem is a stop
+    config_error = str(error)
+
+if config is None:
+    check("config readable", False, config_error)
+else:
+    check("config readable", True)
+    expect("profile", config.get("profile"), "balanced")
+    expect("planner", config.get("planner"), "decision")
+    confidence = config.get("act_min_confidence")
+    check("act_min_confidence >= 0.6",
+          isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
+          and confidence >= 0.6, f"got {confidence!r}")
+    steps = config.get("max_steps")
+    check("max_steps within 1..12",
+          isinstance(steps, int) and not isinstance(steps, bool) and 1 <= steps <= 12,
+          f"got {steps!r}")
+    check("allow_risky false", not config.get("allow_risky"),
+          f"got {config.get('allow_risky')!r}")
+    check("yolo false", not config.get("yolo"), f"got {config.get('yolo')!r}")
+    listen = config.get("listen") or {}
+    expect("listen.mode off", listen.get("mode"), "off")
+    reply = config.get("reply") or {}
+    check("reply.voice false", not reply.get("voice"), f"got {reply.get('voice')!r}")
+    for role, runtime in (("brain", "custom"), ("eyes", "custom"), ("decider", "openai")):
+        section = config.get(role) or {}
+        expect(f"{role}.runtime", section.get("runtime"), runtime)
+        expect(f"{role}.model", section.get("model"), champion)
+        expect(f"{role}.base_url", section.get("base_url"), base_url)
+        check(f"{role} has no API key",
+              "api_key" not in section and "api_key_env" not in section,
+              "a role carries an API key; this setup allows none")
+    eyes = config.get("eyes") or {}
+    expect("eyes.adapter", eyes.get("adapter"), "generic-json")
+
+# 3. The screen session is positively unlocked; a locked or unreadable
+#    session aborts without input.
+session = None
+session_error = ""
+try:
+    from Quartz import CGSessionCopyCurrentDictionary
+
+    session = CGSessionCopyCurrentDictionary()
+except Exception as error:  # noqa: BLE001
+    session_error = str(error)
+
+if session is None:
+    check("session unlocked", False, session_error or "no GUI session dictionary")
+else:
+    locked = session.get("CGSSessionScreenIsLocked", False)
+    check("session unlocked", not locked, f"CGSSessionScreenIsLocked={locked!r}")
+
+# 4. Goal narrow: length cap, no newlines or control characters, no URLs,
+#    paths, flag-like text or shell metacharacters, and no word that touches
+#    sensitive or system-wide actions (English and German, word boundaries).
+DENY = re.compile(
+    r"|".join(
+        [
+            r"password", r"passwort", r"kennwort", r"passphrase", r"passcode",
+            r"credit\s*card", r"kreditkarte", r"card\s*number", r"kartennummer",
+            r"\bcvv\b", r"\bcvc\b", r"\bibans?\b",
+            r"\bsend(?:s|ing)?\b", r"\bsent\b", r"\bsubmit(?:s|ted|ting)?\b",
+            r"\bpublish(?:es|ed|ing)?\b", r"\bpost(?:s|ed|ing)?\b",
+            r"\bdelete(?:s|d)?\b", r"\bdelet(?:e|ing)\b", r"\bremov(?:e|es|ed|ing)\b",
+            r"\berase(?:s|d)?\b", r"\bdiscard(?:s|ed)?\b",
+            r"\bpay(?:s|ing)?\b", r"\bpayment(?:s)?\b", r"\bpurchas(?:e|es|ed|ing)\b",
+            r"\bbuy(?:s|ing)?\b", r"\border(?:s|ed|ing)?\b", r"\bcheckout\b",
+            r"\binstall(?:s|ed|ing|ation)?\b", r"\buninstall(?:s|ed|ing)?\b",
+            r"\bsudo\b", r"\bterminal\b", r"\bshell\b", r"\bkeychain\b",
+            r"\badmin(?:istrator)?\b", r"\broot\b", r"\bshutdown\b", r"\breboot\b",
+            r"\bupload(?:s|ed|ing)?\b", r"\bdownload(?:s|ed|ing)?\b",
+            r"\be-?mails?\b", r"\bsign(?:s|ed)?[ -]?in\b", r"\blog(?:s|ged)?[ -]?in\b",
+            r"\byolo\b", r"allow_risky",
+            # German
+            r"\bsend(?:en|e)\b", r"\bverschick(?:en|e)\b", r"\babsend(?:en|e)\b",
+            r"\blösch(?:en|e|t)\b", r"\bentfern(?:en|e)\b", r"\büberweis(?:en|e)\b",
+            r"\bzahle(?:n)?\b", r"\bbezahl(?:e|en|t|st)?\b", r"\bkaufe(?:n)?\b",
+            r"\bbestell(?:e|en|t)\b", r"\binstallier(?:e|en|t)\b",
+            r"\bdeinstallier(?:e|en|t)\b", r"\bherunterfahr(?:en|e)\b",
+            r"\bneustart(?:s)?\b", r"\bhochlad(?:en|e)\b", r"\bherunterlad(?:en|e)\b",
+            r"\bschlüsselbund\b", r"\bkommandozeile\b",
+        ]
+    ),
+    re.IGNORECASE,
+)
+STRUCTURAL = re.compile(r"https?://|\bwww\.|/Users/|~/|file://")
+METACHARS = re.compile(r"[;$|&><`\\\n\r\t]|--")
+
+if cmd == "run":
+    stripped = goal.strip()
+    check("goal not empty", bool(stripped), "the goal is empty")
+    check(f"goal at most {goal_max} characters", len(stripped) <= goal_max,
+          f"{len(stripped)} characters")
+    check("goal has no control characters",
+          not any(ord(c) < 32 for c in goal), "the goal contains control characters")
+    check("goal is not flag-like", not stripped.startswith("-"),
+          "the goal starts with '-'")
+    check("goal has no URLs or paths", not STRUCTURAL.search(goal),
+          "the goal contains a URL, an absolute path or a home path")
+    check("goal has no shell metacharacters", not METACHARS.search(goal),
+          "the goal contains a shell metacharacter or '--'")
+    denied = DENY.search(goal)
+    check("goal has no denied word", denied is None,
+          f"the goal contains the denied word {denied.group(0)!r}" if denied else "")
+
+    # 5. Target app: name shape, running, frontmost, with an on-screen window.
+    check("app name shape", bool(re.fullmatch(r"[A-Za-z0-9 ._'&+-]{1,64}", app)),
+          f"{app!r} is not a plain application name")
+    frontmost_name = ""
+    running = False
+    window_ok = False
+    app_error = ""
+    try:
+        from AppKit import NSWorkspace
+
+        workspace = NSWorkspace.sharedWorkspace()
+        front = workspace.frontmostApplication()
+        frontmost_name = (front.localizedName() or "") if front else ""
+        running = any(
+            (info.localizedName() or "") == app
+            for info in (workspace.runningApplications() or [])
+        )
+        from Quartz import (
+            CGWindowListCopyWindowInfo,
+            kCGNullWindowID,
+            kCGWindowListOptionOnScreenOnly,
+        )
+
+        windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) or []
+        window_ok = any(
+            w.get("kCGWindowOwnerName") == app
+            and (w.get("kCGWindowBounds") or {}).get("Width", 0) >= 80
+            and (w.get("kCGWindowBounds") or {}).get("Height", 0) >= 80
+            for w in windows
+        )
+    except Exception as error:  # noqa: BLE001
+        app_error = str(error)
+
+    if app_error:
+        check("target app state", False, app_error)
+    else:
+        check("target app running", running, f"{app!r} is not running")
+        check("target app frontmost", frontmost_name == app,
+              f"frontmost app is {frontmost_name!r}, not {app!r}; activate it first")
+        check("target app has an on-screen window", window_ok,
+              f"{app!r} holds no on-screen window")
+
+if failures:
+    print(f"skydive preflight: {len(failures)} check(s) failed", file=sys.stderr)
+    sys.exit(10)
+print("skydive preflight: all checks passed")
+sys.exit(0)
+PYEOF
+[ $? -eq 0 ] || exit "$EXIT_GUARD"
+
+if [ "$CMD" = "check" ]; then
+  echo "skydive: all guards passed"
+  exit 0
+fi
+
+# Hand the guarded goal to the pinned LocalDive. Never --yolo, never extra
+# flags. With no terminal attached, stdin is closed so a confirmation can
+# never hang: LocalDive then refuses instead of waiting for an answer.
+ARGS=(do "$GOAL")
+[ -n "$DRY_RUN" ] && ARGS+=(--dry-run)
+[ -z "$QUIET" ] && ARGS+=(--verbose)
+
+if [ -t 0 ]; then
+  exec "$LOCALDIVE" "${ARGS[@]}"
+else
+  exec "$LOCALDIVE" "${ARGS[@]}" < /dev/null
+fi

@@ -1,0 +1,43 @@
+# LocalDive configuration — First-Mate setup on the local Champion model.
+#
+# Installed to the path printed by `localdive config path` (on macOS:
+# ~/Library/Application Support/localdive/config.toml). Every model role
+# points at the local Champion model served by oMLX over loopback. There is
+# no cloud endpoint, no API key and no microphone. Pinned to LocalDive
+# v0.2.5; the `skydive` launcher refuses to run if any value here drifts.
+#
+# Safety values are the approved profile: risky actions always need
+# confirmation (allow_risky = false, yolo = false, --yolo is never passed),
+# every run is capped at 12 steps and acts only at 0.6 decision confidence
+# or higher. listen.mode = "off" keeps the microphone out of every run.
+
+profile = "balanced"
+planner = "decision"
+act_min_confidence = 0.6
+max_steps = 12
+allow_risky = false
+yolo = false
+
+[listen]
+mode = "off"
+
+[reply]
+voice = false
+
+[brain]
+runtime = "custom"
+model = "mlx-community--Qwen4-35B-A3B-oQ8e-mtp"
+base_url = "http://127.0.0.1:8000/v1"
+vision = true
+
+[eyes]
+runtime = "custom"
+model = "mlx-community--Qwen4-35B-A3B-oQ8e-mtp"
+adapter = "generic-json"
+base_url = "http://127.0.0.1:8000/v1"
+vision = true
+
+[decider]
+runtime = "openai"
+model = "mlx-community--Qwen4-35B-A3B-oQ8e-mtp"
+base_url = "http://127.0.0.1:8000/v1"

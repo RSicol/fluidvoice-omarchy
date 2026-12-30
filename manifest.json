@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "author": "RSicol",
   "license": "MIT",
-  "description": "The FluidVoice settings panel on the Omarchy bar: a category sidebar mirrors FluidVoice's areas, the custom dictionary is read, searched, added, edited and deleted through the FluidVoice Local API over a loopback endpoint, replacements are listed read-only, and every other area shows an honest status instead of fields it cannot reach.",
+  "description": "The FluidVoice settings panel on the Omarchy bar: a category sidebar mirrors FluidVoice's areas, the custom dictionary is read, searched, added, edited and deleted through the FluidVoice Local API over a loopback endpoint, replacements are listed read-only, every other area shows an honest status instead of fields it cannot reach, and on a Linux desktop that dictates through Voxtype the plugin offers corrected words for the dictionary.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "FluidVoice",
-    "description": "FluidVoice on a Mac from the bar: an area sidebar with the editable custom dictionary (read, search, add, edit, delete), read-only replacements, a review basket, and honest status pages for the areas the Local API cannot reach yet.",
+    "description": "FluidVoice on a Mac from the bar: an area sidebar with the editable custom dictionary (read, search, add, edit, delete), read-only replacements, a review basket, honest status pages for the areas the Local API cannot reach yet, and a corrected-word prompt after Voxtype dictation on Linux.",
     "category": "Productivity",
     "allowMultiple": false,
     "defaultSection": "right",
@@ -46,7 +46,7 @@
         "key": "python",
         "type": "string",
         "label": "Python interpreter",
-        "description": "Interpreter that runs bin/fvctl.py (standard library only).",
+        "description": "Interpreter that runs bin/fvctl.py and bin/fvcorrect.py. fvctl uses the standard library only; fvcorrect additionally needs PyGObject with AT-SPI and exits quietly without it.",
         "defaultValue": "python3"
       },
       {
@@ -57,6 +57,13 @@
         "max": 3600,
         "step": 5,
         "defaultValue": 30
+      },
+      {
+        "key": "correctionPrompt",
+        "type": "boolean",
+        "label": "Word correction prompt",
+        "description": "After Voxtype delivers a dictation on this computer, watch the focused text field for a corrected word and offer to add it to the dictionary. Needs Python PyGObject (AT-SPI) and Voxtype on the same machine; other machines ignore it.",
+        "defaultValue": true
       }
     ]
   }

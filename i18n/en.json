@@ -83,5 +83,12 @@
   "rules.failed": "The replacements could not be read from FluidVoice: %1",
   "footer.busy": "Talking to FluidVoice…",
   "footer.endpoint": "Endpoint",
-  "delete.confirm": "Delete this word from FluidVoice's dictionary?\n\n%1"
+  "delete.confirm": "Delete this word from FluidVoice's dictionary?\n\n%1",
+  "correction.title": "Word corrected",
+  "correction.prompt": "FluidVoice heard “%1” and wrote “%2”. Add “%2” to your dictionary?",
+  "correction.add": "Add to dictionary",
+  "correction.adding": "Adding…",
+  "correction.ignore": "Ignore",
+  "correction.invalid": "The corrected word suggestion is not valid.",
+  "alias.limit": "A custom word can have at most 32 aliases. Remove one first."
 }

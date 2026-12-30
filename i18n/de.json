@@ -83,5 +83,12 @@
   "rules.failed": "Die Ersetzungen konnten nicht von FluidVoice gelesen werden: %1",
   "footer.busy": "FluidVoice wird gefragt…",
   "footer.endpoint": "Endpunkt",
-  "delete.confirm": "Dieses Wort aus dem Wörterbuch von FluidVoice löschen?\n\n%1"
+  "delete.confirm": "Dieses Wort aus dem Wörterbuch von FluidVoice löschen?\n\n%1",
+  "correction.title": "Wort korrigiert",
+  "correction.prompt": "FluidVoice hat „%1“ gehört und „%2“ geschrieben. Möchtest du „%2“ zu deinem Dictionary hinzufügen?",
+  "correction.add": "Zum Dictionary hinzufügen",
+  "correction.adding": "Wird hinzugefügt…",
+  "correction.ignore": "Ignorieren",
+  "correction.invalid": "Der Korrekturvorschlag ist ungültig.",
+  "alias.limit": "Ein Stichwort kann höchstens 32 Aliase haben. Entferne zuerst eines."
 }

@@ -6,6 +6,7 @@
 
 var WORD_LIMIT = 256
 var MAX_TEXT_LENGTH = 128
+var MAX_ALIASES = 32
 var MAX_WEIGHT = 100
 
 // One JSON line on stdout is the whole contract with bin/fvctl.py.
@@ -173,6 +174,90 @@ function canSubmitWord(text, items, currentText, count, limit) {
   var editing = String(currentText === undefined || currentText === null ? "" : currentText) !== ""
   if (!editing && limitReached(count, limit)) return { ok: false, reason: "word.limit" }
   return checked
+}
+
+// -- the corrected-word prompt -----------------------------------------------
+//
+// The watcher reports a word Voxtype delivered and the user then changed:
+// { id, heard, corrected }. Adding it means the corrected word as a custom
+// word with the heard word as an alias, which is what FluidVoice's own Mac
+// correction prompt writes. A pair already reachable through a custom word
+// alias or a replacement trigger is not asked about again.
+
+function pairKey(value) {
+  return String(value === undefined || value === null ? "" : value).trim().toLowerCase()
+}
+
+function correctionCovered(suggestion, words, rules) {
+  if (!suggestion) return false
+  var heard = pairKey(suggestion.heard)
+  var corrected = pairKey(suggestion.corrected)
+  if (heard === "" || corrected === "") return false
+  var wordSource = toArray(words)
+  for (var i = 0; i < wordSource.length; i++) {
+    var aliases = aliasList(wordSource[i] && wordSource[i].aliases)
+    for (var j = 0; j < aliases.length; j++) {
+      if (pairKey(aliases[j]) === heard) return true
+    }
+  }
+  var ruleSource = toArray(rules)
+  for (var k = 0; k < ruleSource.length; k++) {
+    var triggers = aliasList(ruleSource[k] && ruleSource[k].triggers)
+    for (var m = 0; m < triggers.length; m++) {
+      if (pairKey(triggers[m]) === heard) return true
+    }
+  }
+  return false
+}
+
+// What accepting a suggestion would write, worked out against the last known
+// list so the panel can grey out an impossible add before submitting.
+function correctionPlan(suggestion, words, limit) {
+  if (!suggestion) return { ok: false, reason: "correction.invalid" }
+  var heard = String(suggestion.heard === undefined || suggestion.heard === null ? "" : suggestion.heard).trim()
+  var corrected = String(suggestion.corrected === undefined || suggestion.corrected === null ? "" : suggestion.corrected).trim()
+  if (heard === "" || corrected === "") return { ok: false, reason: "correction.invalid" }
+  if (pairKey(heard) === pairKey(corrected)) return { ok: false, reason: "correction.invalid" }
+  if (corrected.length > MAX_TEXT_LENGTH || heard.length > MAX_TEXT_LENGTH) {
+    return { ok: false, reason: "word.tooLong" }
+  }
+  var source = toArray(words)
+  var existing = null
+  for (var i = 0; i < source.length; i++) {
+    if (pairKey(source[i] && source[i].text) === pairKey(corrected)) {
+      existing = source[i]
+      break
+    }
+  }
+  if (existing !== null) {
+    var aliases = aliasList(existing.aliases)
+    var present = false
+    for (var j = 0; j < aliases.length; j++) {
+      if (pairKey(aliases[j]) === pairKey(heard)) present = true
+    }
+    if (!present) {
+      if (aliases.length >= MAX_ALIASES) return { ok: false, reason: "alias.limit" }
+      aliases.push(heard)
+    }
+    return {
+      ok: true,
+      kind: "update",
+      word: String(existing.text),
+      text: String(existing.text),
+      newText: corrected,
+      weight: existing.weight === undefined ? null : existing.weight,
+      aliases: aliases,
+      aliasLine: aliasText(aliases)
+    }
+  }
+  if (limitReached(source.length, limit)) return { ok: false, reason: "word.limit" }
+  return {
+    ok: true,
+    kind: "add",
+    word: corrected,
+    text: corrected,
+    aliasLine: heard
+  }
 }
 
 // Replacements have no text field: they carry triggers, a replacement and the
@@ -465,6 +550,8 @@ if (typeof module !== "undefined" && module.exports) {
     limitReached: limitReached,
     counterText: counterText,
     canSubmitWord: canSubmitWord,
+    correctionCovered: correctionCovered,
+    correctionPlan: correctionPlan,
     ruleList: ruleList,
     ruleMatches: ruleMatches,
     filterRules: filterRules,

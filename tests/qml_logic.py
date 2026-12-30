@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import write_scenarios
@@ -54,6 +55,8 @@ def build_harness(directory):
     shutil.copytree(ROOT / "i18n", harness / "i18n")
     shutil.copytree(ROOT / "bin", harness / "bin")
     shutil.copytree(ROOT / "icons", harness / "icons")
+    (harness / "tools").mkdir()
+    shutil.copy(ROOT / "tools" / "fake-watcher.py", harness / "tools" / "fake-watcher.py")
     shutil.copy(ROOT / "tests" / "qml" / "shell.qml", harness / "shell.qml")
 
     # qs.Commons and qs.Ui resolve against the harness root, so a published
@@ -95,11 +98,18 @@ def main(argv):
 
     keep = "--keep" in argv
     directory = tempfile.mkdtemp(prefix="fluidvoice-qml-")
+    watcher_lines = []
     try:
         harness = build_harness(directory)
         runtime = harness / "runtime"
         runtime.mkdir(mode=0o700)
         env["XDG_RUNTIME_DIR"] = str(runtime)
+        # The QML harness injects suggestions through Service's line handler;
+        # this fake watcher stays alive so the Accept/Ignore/Dismiss decisions
+        # travel over a real Process stdin pipe and can be checked afterwards.
+        watcher_log = harness / "watcher.log"
+        env["FLUIDVOICE_TEST_WATCHER"] = str(harness / "tools" / "fake-watcher.py")
+        env["FLUIDVOICE_TEST_WATCHER_LOG"] = str(watcher_log)
 
         shell = subprocess.Popen(["quickshell", "-p", str(harness)],
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -116,6 +126,23 @@ def main(argv):
         timer.cancel()
         shell.kill()
         shell.wait()
+        # Let the fake watcher drain the pipe and write its last decision.
+        deadline = time.time() + 2.0
+        expected_decisions = [
+            "accepted suggestion-add",
+            "accepted suggestion-update",
+            "ignored suggestion-ignore",
+            "dismissed suggestion-dismiss",
+            "accepted suggestion-covered",
+        ]
+        while time.time() < deadline:
+            if watcher_log.is_file():
+                watcher_lines = watcher_log.read_text(encoding="utf-8").splitlines()
+                if all(line in watcher_lines for line in expected_decisions):
+                    break
+            time.sleep(0.05)
+        if watcher_log.is_file():
+            watcher_lines = watcher_log.read_text(encoding="utf-8").splitlines()
     finally:
         for instance in (server, no_rules, no_words, conflict, unconfirmed):
             instance.shutdown()
@@ -138,6 +165,18 @@ def main(argv):
     if "ALL OK" not in output:
         print(output[-4000:], file=sys.stderr)
         raise SystemExit("the harness did not finish")
+
+    expected_decisions = [
+        "started",
+        "accepted suggestion-add",
+        "accepted suggestion-update",
+        "ignored suggestion-ignore",
+        "dismissed suggestion-dismiss",
+        "accepted suggestion-covered",
+    ]
+    if watcher_lines != expected_decisions:
+        print("watcher decisions: %r" % watcher_lines, file=sys.stderr)
+        raise SystemExit("the plugin did not send the expected watcher decisions")
 
     # The route allowlist is checked with the method, so a write to a read-only
     # route cannot hide behind a path that is allowed for GET.

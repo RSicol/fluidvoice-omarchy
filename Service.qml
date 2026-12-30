@@ -18,6 +18,28 @@ Item {
   readonly property int apiPort: intSetting("apiPort", 47733, 1, 65535)
   readonly property string pythonBin: stringSetting("python", "python3")
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 30, 5, 3600)
+  readonly property bool correctionPrompt: boolSetting("correctionPrompt", true)
+  readonly property string watcherPath: pluginDir === "" ? "" : pluginDir + "/bin/fvcorrect.py"
+  readonly property string _testWatcher: Quickshell.env("FLUIDVOICE_TEST_WATCHER") || ""
+  readonly property string _testEndpoint: Quickshell.env("FLUIDVOICE_TEST_ENDPOINT") || ""
+  // The watcher reads this desktop's AT-SPI text events and Voxtype outcome.
+  // Offscreen harness runs point at a fake API and must not start the real
+  // watcher against the session's accessibility bus; a fake watcher path
+  // overrides that for the prompt tests.
+  readonly property bool watcherEnabled: correctionPrompt && pluginDir !== ""
+    && (_testWatcher !== "" || _testEndpoint === "")
+
+  // Corrected-word prompt state. pendingCorrection is { id, heard, corrected }
+  // while a suggestion is waiting for the user; correctionChecked turns true
+  // once the dictionary was read and the pair was not already covered.
+  property var pendingCorrection: null
+  property bool correctionChecked: false
+  property bool correctionWriting: false
+  property string _correctionCommand: ""
+  property string _correctionId: ""
+  readonly property bool watcherRunning: watcherProcess.running
+  signal correctionReady()
+  signal correctionFinished(string id, bool ok)
 
   // Transport state: what the last helper call observed about the way to
   // FluidVoice, kept apart from the transient message below so a local
@@ -82,8 +104,11 @@ Item {
     || rulesProcess.running || _rulesRequested || writing
 
   // One health probe at shell start, so the bar icon shows the real state
-  // instead of guessing; nothing else runs while the panel is closed.
-  Component.onCompleted: if (helperPath !== "") refreshStatus()
+  // instead of guessing. The correction watcher runs beside it when enabled.
+  Component.onCompleted: {
+    if (helperPath !== "") refreshStatus()
+    startWatcher()
+  }
 
   function stringSetting(name, fallback) {
     var value = settings ? settings[name] : undefined
@@ -100,6 +125,16 @@ Item {
     return parsed
   }
 
+  function boolSetting(name, fallback) {
+    var value = settings ? settings[name] : undefined
+    if (value === undefined || value === null) return fallback
+    if (typeof value === "boolean") return value
+    var text = String(value).trim().toLowerCase()
+    if (text === "true" || text === "1" || text === "yes") return true
+    if (text === "false" || text === "0" || text === "no") return false
+    return fallback
+  }
+
   // The Host header names the port FluidVoice itself listens on, so a tunnel
   // forwarding a different local port still passes the app's allowlist.
   function helperCommand(args) {
@@ -111,6 +146,109 @@ Item {
   function setOpen(open) {
     panelOpen = open
     if (open) refresh()
+  }
+
+  // -- corrected-word prompt -------------------------------------------------
+
+  function startWatcher() {
+    if (watcherProcess.running || !watcherEnabled || !helperPath) return
+    watcherProcess.command = _testWatcher !== ""
+      ? [pythonBin, _testWatcher]
+      : [pythonBin, watcherPath]
+    watcherProcess.running = true
+  }
+
+  function sendCorrectionDecision(id, outcome) {
+    if (!watcherProcess.running || !id) return
+    watcherProcess.write(JSON.stringify({ type: "decision", id: String(id), outcome: String(outcome) }) + "\n")
+  }
+
+  function handleWatcherLine(raw) {
+    var payload = Model.parseReply(raw)
+    if (!payload || payload.type !== "suggestion") return
+    var id = String(payload.id === undefined || payload.id === null ? "" : payload.id).trim()
+    var heard = String(payload.heard === undefined || payload.heard === null ? "" : payload.heard).trim()
+    var corrected = String(payload.corrected === undefined || payload.corrected === null ? "" : payload.corrected).trim()
+    if (id === "" || heard === "" || corrected === "") return
+    if (heard.toLowerCase() === corrected.toLowerCase()) return
+    if (pendingCorrection !== null) sendCorrectionDecision(pendingCorrection.id, "dismissed")
+    pendingCorrection = { id: id, heard: heard, corrected: corrected }
+    correctionChecked = false
+    // Check the dictionary before showing: a pair that is already reachable
+    // through an alias or replacement trigger is not asked about again.
+    refreshWords()
+    refreshRules()
+    correctionRepliesChanged()
+  }
+
+  function correctionRepliesChanged() {
+    if (pendingCorrection === null || correctionChecked) return
+    if (_wordsRequested || _rulesRequested || wordsProcess.running || rulesProcess.running) return
+    correctionChecked = true
+    if (Model.correctionCovered(pendingCorrection, words, rules)) {
+      var covered = pendingCorrection
+      pendingCorrection = null
+      sendCorrectionDecision(covered.id, "accepted")
+      return
+    }
+    correctionReady()
+  }
+
+  function acceptCorrection() {
+    if (pendingCorrection === null || !correctionChecked || correctionWriting) return false
+    var suggestion = pendingCorrection
+    var plan = Model.correctionPlan(suggestion, words, wordLimit)
+    if (!plan.ok) {
+      setMessage("usage", plan.reason)
+      correctionFinished(suggestion.id, false)
+      return false
+    }
+    clearMessages()
+    var submitted = false
+    if (plan.kind === "update") {
+      _correctionCommand = "words update"
+      submitted = updateWord(plan.word, plan.newText, Model.weightDraft(plan.weight), plan.aliasLine)
+    } else {
+      _correctionCommand = "words add"
+      submitted = addWord(plan.text, "", plan.aliasLine)
+    }
+    if (!submitted) {
+      _correctionCommand = ""
+      correctionFinished(suggestion.id, false)
+      return false
+    }
+    _correctionId = suggestion.id
+    correctionWriting = true
+    return true
+  }
+
+  function ignoreCorrection() {
+    if (pendingCorrection === null || correctionWriting) return
+    var id = pendingCorrection.id
+    pendingCorrection = null
+    sendCorrectionDecision(id, "ignored")
+  }
+
+  // Closing the panel leaves a pending prompt unanswered; record it as
+  // dismissed so the watcher's cooldown applies instead of nagging next time.
+  function dismissCorrection() {
+    if (pendingCorrection === null || correctionWriting) return
+    var id = pendingCorrection.id
+    pendingCorrection = null
+    sendCorrectionDecision(id, "dismissed")
+  }
+
+  function finishCorrectionWrite(command, ok) {
+    if (!correctionWriting || command !== _correctionCommand) return
+    var id = _correctionId
+    _correctionCommand = ""
+    _correctionId = ""
+    correctionWriting = false
+    if (ok) {
+      if (pendingCorrection !== null && pendingCorrection.id === id) pendingCorrection = null
+      sendCorrectionDecision(id, "accepted")
+    }
+    correctionFinished(id, ok)
   }
 
   function refresh() {
@@ -283,14 +421,17 @@ Item {
       _rulesRequested = false
       rulesFailed = true
       rulesError = detail
+      correctionRepliesChanged()
       return
     }
     if (kind === "words") _wordsRequested = false
     setFailure("helper", detail, kind)
+    if (kind === "words") correctionRepliesChanged()
     if (kind !== "write") return
     var command = _writeCommand
     _writeKind = ""
     writeFinished(command, false)
+    finishCorrectionWrite(command, false)
     // A write the helper never started is in flight until its failure has been
     // published too, exactly like one that exited.
     _writeInFlight = false
@@ -417,6 +558,7 @@ Item {
         root._refreshAfterWrite = false
         root.refreshWords()
       }
+      root.correctionRepliesChanged()
     }
   }
 
@@ -436,6 +578,23 @@ Item {
     onExited: function(exitCode) {
       root._rulesRequested = false
       root.applyProcessReply("rules", rulesOut, rulesErr, "rules")
+      root.correctionRepliesChanged()
+    }
+  }
+
+  Process {
+    id: watcherProcess
+    running: false
+    command: []
+    stdinEnabled: true
+    stdout: SplitParser {
+      onRead: function(data) { root.handleWatcherLine(data) }
+    }
+    onRunningChanged: {
+      if (running) return
+      // Without a watcher no decision can be delivered; do not leave a prompt
+      // up whose Accept or Ignore would go nowhere.
+      if (!root.correctionWriting && root.pendingCorrection !== null) root.pendingCorrection = null
     }
   }
 
@@ -458,6 +617,7 @@ Item {
       root._writeKind = ""
       if (ok && root._writeQueue.length === 0) settleTimer.restart()
       root.writeFinished(root._writeCommand, ok)
+      root.finishCorrectionWrite(root._writeCommand, ok)
       // Only now is the reply's message in place, so only now may the queue read
       // as settled.
       root._writeInFlight = false

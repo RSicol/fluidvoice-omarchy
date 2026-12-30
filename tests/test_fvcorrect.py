@@ -436,6 +436,87 @@ class RuntimeHelperTests(unittest.TestCase):
     def test_normalize_phrase_folds_case_diacritics_and_spaces(self):
         self.assertEqual(fv.normalize_phrase("  Über  WORT "), fv.normalize_phrase("uber wort"))
 
+    def test_prime_accessible_walks_lazy_tree_without_reading_names_or_text(self):
+        class Node:
+            def __init__(self, children=None):
+                self.children = children or []
+                self.child_count_calls = 0
+
+            def get_child_count(self):
+                self.child_count_calls += 1
+                return len(self.children)
+
+            def get_child_at_index(self, index):
+                if 0 <= index < len(self.children):
+                    return self.children[index]
+                return None
+
+            def get_name(self):
+                raise AssertionError("priming must not read accessible names")
+
+            def get_text(self, *args):
+                raise AssertionError("priming must not read field text")
+
+        leaf = Node()
+        root = Node([Node([leaf]), Node()])
+        self.assertEqual(fv.prime_accessible(root), 4)
+        self.assertEqual(leaf.child_count_calls, 1)
+
+    def test_prime_accessible_respects_budget_and_survives_failures(self):
+        class BadCount:
+            def get_child_count(self):
+                raise RuntimeError("gone")
+
+        class Flaky:
+            def get_child_count(self):
+                return 2
+
+            def get_child_at_index(self, index):
+                if index == 0:
+                    raise RuntimeError("stale")
+                return BadCount()
+
+        self.assertEqual(fv.prime_accessible(Flaky()), 2)
+
+        class Leaf:
+            def get_child_count(self):
+                return 0
+
+        class Flat:
+            def get_child_count(self):
+                return 10
+
+            def get_child_at_index(self, index):
+                return Leaf() if 0 <= index < 10 else None
+
+        self.assertEqual(fv.prime_accessible(Flat(), {"nodes": 4}), 4)
+
+    def test_announced_child_prefers_event_data_and_falls_back_to_source_index(self):
+        class AnyData:
+            def get_child_count(self):
+                return 0
+
+        class Event:
+            any_data = AnyData()
+
+        self.assertIs(fv.announced_child(Event()), Event.any_data)
+
+        class Source:
+            def get_child_at_index(self, index):
+                if index == 2:
+                    return "child-two"
+                raise RuntimeError("bad index")
+
+        class IndexEvent:
+            any_data = ""
+            source = Source()
+            sender = None
+            detail1 = 2
+
+        self.assertEqual(fv.announced_child(IndexEvent()), "child-two")
+        IndexEvent.detail1 = 9
+        self.assertIsNone(fv.announced_child(IndexEvent()))
+
 
 class SubprocessIntegrationTests(unittest.TestCase):
     """Drive bin/fvcorrect.py end to end with a scripted fake AT-SPI runtime."""
@@ -539,6 +620,41 @@ class SubprocessIntegrationTests(unittest.TestCase):
         self.assertTrue(records and all(record.get("is_accepted") for record in records.values()))
         for record in records.values():
             self.assertNotIn("Hallo", json.dumps(record))
+
+    lazy_script = [
+        {"at_ms": 100, "kind": "event", "event": "insert", "pid": 7,
+         "path": "/org/a11y/atspi/accessible/5", "offset": 0, "length": 10,
+         "data": "Hallo Wlet", "text": "Hallo Wlet"},
+        {"at_ms": 110, "kind": "outcome", "payload": {
+            "outcome": "ok", "session_started_at_ms": 123, "chars": 10}},
+        {"at_ms": 300, "kind": "event", "event": "delete", "pid": 7,
+         "path": "/org/a11y/atspi/accessible/5", "offset": 6, "length": 4,
+         "data": "Wlet", "text": "Hallo Welt"},
+        {"at_ms": 310, "kind": "event", "event": "insert", "pid": 7,
+         "path": "/org/a11y/atspi/accessible/5", "offset": 6, "length": 4,
+         "data": "Welt", "text": "Hallo Welt"},
+    ]
+
+    def test_watcher_primes_an_already_open_gtk_application(self):
+        suggestion, stored, errors = self.run_case(
+            {"FAKE_ATSPI_LAZY": "1", "FAKE_ATSPI_LAZY_INITIAL": "1"},
+            script=self.lazy_script)
+        self.assertIsNotNone(
+            suggestion, "the lazy GTK tree was not primed at startup; stderr: %s" % errors[-1000:])
+        self.assertEqual((suggestion["heard"], suggestion["corrected"]), ("Wlet", "Welt"))
+        records = stored.get("records", {})
+        self.assertTrue(records and all(record.get("is_accepted") for record in records.values()))
+
+    def test_watcher_primes_application_announced_by_children_changed(self):
+        script = [{"at_ms": 20, "kind": "children_changed", "index": 0}] + self.lazy_script
+        suggestion, stored, errors = self.run_case(
+            {"FAKE_ATSPI_LAZY": "1", "FAKE_ATSPI_LAZY_INITIAL": "0"},
+            script=script)
+        self.assertIsNotNone(
+            suggestion, "children-changed did not prime the announced app; stderr: %s" % errors[-1000:])
+        self.assertEqual((suggestion["heard"], suggestion["corrected"]), ("Wlet", "Welt"))
+        records = stored.get("records", {})
+        self.assertTrue(records and all(record.get("is_accepted") for record in records.values()))
 
     def test_watcher_retries_a_source_text_read_that_is_not_ready(self):
         # Later edits give the 50 ms retry room even when the test process is

@@ -43,6 +43,17 @@ MATCH_LOOKBACK_MS = 3000
 MATCH_WINDOW_MS = 3000
 RECENT_EVENT_MS = 8000
 
+# GTK4 builds accessible objects lazily: a text widget gets its AT-SPI context
+# only after a client asks its parent for children through GetChildAtIndex.
+# Until that context exists GTK emits no text-changed signals for it, so the
+# watcher walks newly announced and already-running accessible trees once
+# (only role-agnostic child queries, never text or names) to make them live.
+PRIME_MAX_DEPTH = 16
+PRIME_MAX_CHILDREN = 80
+PRIME_MAX_NODES = 600
+PRIME_STARTUP_NODES = 4000
+PRIME_STARTUP_APPS = 32
+
 EDGE_PUNCTUATION = set(".,!?;:\"“”‘’()[]{}")
 BOUNDARY_PUNCTUATION = set(",!?;:\"“”()[]{}<>")
 CONNECTORS = set("'-’")
@@ -664,6 +675,89 @@ def source_key(source):
     return "%s:%s" % (pid, path)
 
 
+def prime_accessible(node, budget=None):
+    """Query an accessible subtree so lazily-created child contexts exist.
+
+    Returns the number of accessibles touched. Only child counts and child
+    references are read; field text and accessible names stay untouched.
+    """
+    if budget is None:
+        budget = {"nodes": PRIME_MAX_NODES}
+    spent = 0
+    stack = [(node, 0)]
+    while stack and budget["nodes"] > 0:
+        current, depth = stack.pop()
+        if current is None or depth > PRIME_MAX_DEPTH:
+            continue
+        budget["nodes"] -= 1
+        spent += 1
+        try:
+            count = current.get_child_count()
+        except Exception:
+            continue
+        if not isinstance(count, int) or count <= 0:
+            continue
+        children = []
+        for index in range(min(count, PRIME_MAX_CHILDREN)):
+            try:
+                child = current.get_child_at_index(index)
+            except Exception:
+                continue
+            if child is not None:
+                children.append((child, depth + 1))
+        stack.extend(reversed(children))
+    return spent
+
+
+def prime_desktop(Atspi, debug=None):
+    """Prime trees of applications already open when the watcher starts."""
+    try:
+        desktop = Atspi.get_desktop(0)
+        app_count = desktop.get_child_count()
+    except Exception:
+        return 0
+    if not isinstance(app_count, int):
+        return 0
+    remaining = PRIME_STARTUP_NODES
+    spent_total = 0
+    for index in range(min(app_count, PRIME_STARTUP_APPS)):
+        if remaining <= 0:
+            break
+        try:
+            app = desktop.get_child_at_index(index)
+        except Exception:
+            continue
+        if app is None:
+            continue
+        per_app = {"nodes": min(PRIME_MAX_NODES, remaining)}
+        spent = prime_accessible(app, per_app)
+        remaining -= spent
+        spent_total += spent
+    if debug is not None and spent_total:
+        debug("primed %d accessibles" % spent_total)
+    return spent_total
+
+
+def announced_child(event):
+    """Return the accessible named by a children-changed:add event, if any."""
+    data = getattr(event, "any_data", None)
+    if data is not None and callable(getattr(data, "get_child_count", None)):
+        return data
+    source = getattr(event, "source", None) or getattr(event, "sender", None)
+    if source is None:
+        return None
+    try:
+        index = int(getattr(event, "detail1", -1) or -1)
+    except (TypeError, ValueError):
+        return None
+    if index < 0:
+        return None
+    try:
+        return source.get_child_at_index(index)
+    except Exception:
+        return None
+
+
 def default_runtime_dir():
     return os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
 
@@ -873,6 +967,11 @@ def main(argv=None):
     def on_event(event):
         try:
             event_type = str(getattr(event, "type", ""))
+            if event_type == "object:children-changed:add":
+                target = announced_child(event)
+                if target is not None:
+                    prime_accessible(target)
+                return
             if event_type not in (
                 "object:text-changed:insert",
                 "object:text-changed:delete",
@@ -904,13 +1003,23 @@ def main(argv=None):
             debug("event error: %s: %s" % (type(error).__name__, error))
 
     listener = Atspi.EventListener.new(on_event)
-    for event_type in ("object:text-changed:insert", "object:text-changed:delete", "object:text-changed:update"):
+    for event_type in (
+        "object:children-changed:add",
+        "object:text-changed:insert",
+        "object:text-changed:delete",
+        "object:text-changed:update",
+    ):
         try:
             listener.register(event_type)
         except Exception:
             pass
 
+    def prime_once():
+        prime_desktop(Atspi, debug)
+        return False
+
     poller.prime(int(time.time() * 1000))
+    GLib.timeout_add(50, prime_once)
     GLib.timeout_add(100, poll)
     try:
         GLib.io_add_watch(0, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, handle_stdin)

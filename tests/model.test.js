@@ -389,3 +389,55 @@ test("the review basket collects form drafts, changed edits and saves on their w
   assert.deepEqual(Model.aliasInput(["a", "b"]), ["a", "b"])
   assert.equal(Model.basketDetail("", "  "), "")
 })
+
+test("the corrected-word prompt checks coverage through aliases and triggers", () => {
+  const words = [
+    { text: "Welt", weight: 1.2, aliases: ["Wlet", "Weld"] },
+    { text: "Haus", weight: null, aliases: ["Hauss"] }
+  ]
+  const rules = [{ id: "r1", triggers: ["Maus"], replacement: "Mausi", caseSensitive: false }]
+  assert.equal(Model.correctionCovered({ heard: "wlet", corrected: "Welt" }, words, rules), true)
+  assert.equal(Model.correctionCovered({ heard: " WELD ", corrected: "Welt" }, words, rules), true)
+  assert.equal(Model.correctionCovered({ heard: "hauss", corrected: "Haus" }, words, rules), true)
+  assert.equal(Model.correctionCovered({ heard: "Maus", corrected: "Mausi" }, words, rules), true)
+  assert.equal(Model.correctionCovered({ heard: "Wlte", corrected: "Welt" }, words, rules), false)
+  assert.equal(Model.correctionCovered({ heard: "Wlet", corrected: "Welt" }, [], []), false)
+  assert.equal(Model.correctionCovered(null, words, rules), false)
+})
+
+test("the correction plan adds a new word or merges an alias into an existing one", () => {
+  const fresh = Model.correctionPlan({ heard: "Wlet", corrected: "Welt" }, [{ text: "Haus", weight: 1, aliases: [] }], 256)
+  assert.equal(fresh.ok, true)
+  assert.equal(fresh.kind, "add")
+  assert.equal(fresh.text, "Welt")
+  assert.equal(fresh.aliasLine, "Wlet")
+
+  const existing = [{ text: "welt", weight: 1.25, aliases: ["Weld"] }]
+  const merged = Model.correctionPlan({ heard: "Wlet", corrected: "Welt" }, existing, 256)
+  assert.equal(merged.ok, true)
+  assert.equal(merged.kind, "update")
+  assert.equal(merged.word, "welt")
+  assert.equal(merged.text, "welt")
+  assert.equal(merged.newText, "Welt")
+  assert.equal(merged.weight, 1.25)
+  assert.deepEqual(merged.aliases, ["Weld", "Wlet"])
+  assert.equal(merged.aliasLine, "Weld, Wlet")
+
+  const duplicate = Model.correctionPlan({ heard: "wlet", corrected: "Welt" }, [{ text: "Welt", weight: null, aliases: ["Wlet"] }], 256)
+  assert.deepEqual(duplicate.aliases, ["Wlet"])
+
+  const full = Model.correctionPlan({ heard: "Wlet", corrected: "Welt" }, [{ text: "A", weight: null, aliases: [] }], 1)
+  assert.deepEqual(full, { ok: false, reason: "word.limit" })
+  // Updating an existing word does not need a free slot.
+  const fullUpdate = Model.correctionPlan({ heard: "Wlet", corrected: "A" }, [{ text: "A", weight: null, aliases: [] }], 1)
+  assert.equal(fullUpdate.ok, true)
+
+  const aliasFull = []
+  for (let i = 0; i < 32; i++) aliasFull.push("a" + i)
+  const noAliasRoom = Model.correctionPlan({ heard: "Wlet", corrected: "Welt" }, [{ text: "Welt", weight: null, aliases: aliasFull }], 256)
+  assert.deepEqual(noAliasRoom, { ok: false, reason: "alias.limit" })
+
+  assert.equal(Model.correctionPlan(null, [], 256).reason, "correction.invalid")
+  assert.equal(Model.correctionPlan({ heard: "Welt", corrected: "welt" }, [], 256).reason, "correction.invalid")
+  assert.equal(Model.correctionPlan({ heard: "Wlet", corrected: "" }, [], 256).reason, "correction.invalid")
+})

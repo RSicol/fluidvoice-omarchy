@@ -10,6 +10,11 @@ written from here - every other area shows an honest "not remotely
 configurable today" status instead of fields it cannot reach. It also works
 when FluidVoice runs on the same machine - the endpoint is configurable.
 
+On a Linux desktop that dictates through **Voxtype** instead of FluidVoice's
+own hotkey, the plugin also brings the Mac's corrected-word prompt: when a word
+delivered by Voxtype is corrected in the focused text field, the panel asks
+whether to add the corrected word to the dictionary.
+
 ![The panel, rendered from this repository's QML](preview.png)
 
 *The screenshot is `tests/render_preview.py` rendering this plugin's own QML
@@ -26,6 +31,7 @@ shown are invented.*
 | Bar icon | F glyph in the bar section you place it in. One health check at shell start decides its state: full strength when FluidVoice answered - also when it answered with a refusal, because the tooltip then says it refuses the request and to check the endpoint and the port - dimmed only when it gave no answer at all, and full strength with a "not checked yet" tooltip before the first check. |
 | Panel | A left sidebar lists FluidVoice's areas (Dashboard, History, Stats, Speech and AI, Custom Dictionary, Command Mode, File Transcription, Fluid Meet, General settings). The Custom Dictionary is the editable area: search, add (with weight and aliases), edit, delete behind a confirmation. The other areas show why they are not connected, and where the FluidVoice 1.6.15 source documents the native settings, that information - labelled as source information, never as live values. |
 | Review basket | "Review changes" collects what the dictionary forms hold - a half-typed new word, an edit still open, a save on its way - so you can see planned changes before they are applied. It never writes anything by itself. |
+| Correction prompt | After Voxtype delivers a dictation, `bin/fvcorrect.py` compares the focused text field through AT-SPI while you edit it. A single-word correction inside the delivered text opens the panel with the heard and corrected words: **Add to dictionary** adds the corrected word (or merges the heard spelling into an existing word's aliases) through the same helper and read-back as the dictionary editor; **Ignore** leaves the dictionary untouched and never asks for that pair again; closing the panel dismisses the prompt for a 7-day cooldown. The policy matches FluidVoice 1.6.15's Mac prompt: one correction is enough to ask, corrections are counted over 7 days, at most three prompts are dismissed per session, and up to 200 pairs are kept for 30 days. A pair already reachable through a custom word alias or a replacement trigger is not asked about. |
 | Writes | The panel uses the list FluidVoice returns. A changed count, a missing or lingering word, or a mismatch in edited fields is reported as a conflict; normal alias normalization is not a conflict. If the read-back fails, the panel leaves the last known list in place and asks you to refresh before trying again. |
 | Limits | 256 custom words (the model's own limit), reflected in the counter and enforced before writing. |
 
@@ -37,6 +43,22 @@ per area instead of pretending. Replacements are destructive to write
 they are deliberately read-only for now. The status pages' source information
 quotes the FluidVoice 1.6.15 source (commit `bfd81e2`) and describes native
 settings the plugin never reads or writes.
+
+The correction prompt has limits that follow from where it runs. It needs
+Voxtype 1.4's `outcome.json` in `$XDG_RUNTIME_DIR/voxtype` and a Python with
+PyGObject's `Atspi` typelib; without either it exits quietly and the plugin
+still works. It only sees text fields whose application exposes AT-SPI
+text-change events with the inserted text and offsets - GTK, Qt, Firefox and
+accessibility-enabled Chromium/Electron apps typically do, while terminals and
+apps without an AT-SPI text implementation (or started before the accessibility
+bus was available) may not. Only a single-word change inside the delivered text
+is considered, and grammar-style inflections (`cat` → `cats`, `make` →
+`making`) are ignored just like on the Mac; multi-word rewrites and edits that
+touch punctuation outside the delivered range are not candidates. Like the Mac
+prompt, the watcher watches the focused field for up to 30 seconds after a
+dictation, and only remembers the heard/corrected word pairs in
+`$XDG_STATE_HOME/fluidvoice-corrections.json` (mode 600, up to 200 pairs);
+field text is never stored, logged or sent anywhere.
 
 ## Requirements
 
@@ -90,8 +112,12 @@ settings the plugin never reads or writes.
    systemctl --user enable --now fluidvoice-tunnel.service
    ```
 
-3. `python3` on the machine running Omarchy. The plugin's helper uses the
-   standard library only; nothing is downloaded or installed.
+3. `python3` on the machine running Omarchy. `bin/fvctl.py` uses the standard
+   library only. For the correction prompt, the same interpreter also needs
+   PyGObject with the AT-SPI typelib (on Arch: `python-gobject` and
+   `at-spi2-core`) and Voxtype 1.4 writing its `outcome.json`; on machines
+   without them the watcher exits quietly. Nothing is downloaded or installed
+   by the plugin.
 
 ## Install
 
@@ -114,6 +140,7 @@ Settings (also in the plugin's entry in `~/.config/omarchy/shell.json`):
 | `apiPort` | `47733` | Port FluidVoice itself listens on. Goes into the `Host` header. |
 | `python` | `python3` | Interpreter for `bin/fvctl.py`. |
 | `refreshIntervalSec` | `30` | Periodic re-read of the word list while the panel is open; the timer pauses while an edit form is on screen. While the panel is closed there is one health check at shell start and nothing else. |
+| `correctionPrompt` | `true` | Start `bin/fvcorrect.py` to offer corrected Voxtype dictations for the dictionary. Set to `false` on a machine without Voxtype or AT-SPI. |
 
 ## Remove
 
@@ -135,7 +162,9 @@ client, nothing more:
 
 - It opens **no listener**, starts no daemon, and speaks only to the configured
   endpoint - a non-loopback endpoint is refused in code, not just discouraged.
-  No cloud, no telemetry.
+  No cloud, no telemetry. The correction watcher `bin/fvcorrect.py` makes no
+  network calls at all: it reads local AT-SPI events and Voxtype's outcome file
+  and talks to the plugin over stdin/stdout.
 - It sends `Host: 127.0.0.1:<apiPort>` explicitly, no `Origin` header, follows
   no redirect, uses no proxy, and caps every answer at 1 MiB with a 3 s timeout
   (2 s for the health probe).
@@ -197,7 +226,11 @@ python3 tests/render_preview.py            # regenerate preview.png
 `FluidVoicePanel.qml` and `Service.qml`: it reads a list, adds a word, renames
 it, deletes it behind the confirmation and lists the replacements. It also
 checks that the editor keeps the draft on a write conflict or unconfirmed
-write, and that Refresh recovers without reposting. It needs `quickshell` and Omarchy's shell
+write, and that Refresh recovers without reposting. The correction prompt is
+driven through `Service.handleWatcherLine` against a fake watcher that records
+the decisions it receives on stdin: a new word, an existing word with a merged
+alias, Ignore, closing the panel, and a pair already covered by an alias that
+must not open the panel. It needs `quickshell` and Omarchy's shell
 modules and fails (not skips) when either is missing.
 
 `tools/fake-fluidvoice.py` is also useful by hand while developing:
@@ -219,8 +252,9 @@ FLUIDVOICE_API=http://127.0.0.1:47833 bin/fvctl.py words list
 | `FvGlyph.qml` | Draws the F badge from those paths |
 | `icons/fluidvoice.svg` | The same glyph as SVG, for packaging and docs |
 | `bin/fvctl.py` | The only thing that speaks HTTP: one JSON line per call |
+| `bin/fvcorrect.py` | Watches AT-SPI edits after Voxtype dictation; offers corrected words and applies the suggestion policy (no HTTP) |
 | `i18n/` | `en.json`, `de.json` - follows the shell language |
-| `tests/`, `tools/` | Helper tests, panel tests, offscreen QML harness, fake API |
+| `tests/`, `tools/` | Helper tests, panel tests, offscreen QML harness, fake API, fake watcher |
 
 ## Naming and artwork
 

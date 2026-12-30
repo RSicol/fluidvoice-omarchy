@@ -1213,8 +1213,142 @@ ShellRoot {
         check("reverting the edit leaves the basket", panel.basketCount, 0)
         panel.cancelEdit()
         checkTrue("the dictionary still works after the tour", panel.filteredWords.length > 0)
-        harness.tally()
+        // The unconfirmed scenario above leaves the fake endpoint that drops
+        // read-backs; the prompt's writes need the normal fake API again.
+        widget.settings = ({ baseUrl: harness.endpoint, apiPort: 47733 })
+        panel.settings = widget.settings
+        panel.refresh()
         step = 71
+        return
+      }
+
+      // The corrected-word prompt: a suggestion opens the panel, shows the
+      // heard and corrected words, and Accept writes the corrected word with
+      // the heard spelling as alias through the same helper path. Ignore adds
+      // nothing, closing the panel dismisses, and a pair already covered by an
+      // alias is not asked about at all.
+      if (step === 71) {
+        if (!harness.settled()) return
+        if (widget.service.watcherRunning !== true) return
+        checkTrue("the correction watcher is running", widget.service.watcherRunning === true)
+        widget.panel.hide()
+        checkTrue("the panel is closed before the suggestion", widget.opened === false)
+        widget.service.handleWatcherLine('{"type":"suggestion","id":"suggestion-add","heard":"Wlet","corrected":"Welt"}')
+        step = 72
+        return
+      }
+
+      if (step === 72) {
+        if (!harness.settled() || !widget.panel.correctionVisible || !widget.opened) return
+        var prompt = harness.namedItem("correctionPrompt")
+        checkTrue("a suggestion opens the panel with the prompt",
+          widget.opened === true && prompt !== null && harness.shown(prompt))
+        var promptText = harness.namedItem("correctionText")
+        checkTrue("the prompt names the heard and corrected words",
+          promptText !== null && String(promptText.text).indexOf("Wlet") >= 0
+            && String(promptText.text).indexOf("Welt") >= 0)
+        var addButton = harness.namedItem("correctionAdd")
+        var ignoreButton = harness.namedItem("correctionIgnore")
+        check("the prompt offers Add to dictionary", addButton !== null ? String(addButton.text) : "missing",
+          strings.t("correction.add", "Add to dictionary"))
+        check("the prompt offers Ignore", ignoreButton !== null ? String(ignoreButton.text) : "missing",
+          strings.t("correction.ignore", "Ignore"))
+        check("the add button is enabled", addButton !== null && addButton.enabled === true, true)
+        check("nothing was written before the click", harness.wordByText("Welt"), null)
+        addButton.clicked()
+        step = 73
+        return
+      }
+
+      if (step === 73) {
+        if (!harness.settled() || harness.wordByText("Welt") === null || widget.service.pendingCorrection !== null) return
+        var welt = harness.wordByText("Welt")
+        check("the accepted correction adds the word", welt !== null ? String(welt.text) : "missing", "Welt")
+        check("the heard word is stored as an alias", welt !== null ? String(welt.aliases) : "missing", "wlet")
+        var hiddenPrompt = harness.namedItem("correctionPrompt")
+        checkTrue("the prompt closes after the kept add", hiddenPrompt === null || !harness.shown(hiddenPrompt))
+        checkTrue("a kept add leaves no error", widget.service.hasError === false)
+        // An existing word gets the heard spelling merged into its aliases and
+        // keeps its weight.
+        var fine = harness.wordByText("Feinwelle")
+        checkTrue("the existing word is still there", fine !== null)
+        harness.wordsBefore = fine ? String(fine.weight) : ""
+        widget.service.handleWatcherLine('{"type":"suggestion","id":"suggestion-update","heard":"Feinweler","corrected":"Feinwelle"}')
+        step = 74
+        return
+      }
+
+      if (step === 74) {
+        if (!harness.settled() || !widget.panel.correctionVisible) return
+        var updateText = harness.namedItem("correctionText")
+        checkTrue("the prompt shows the existing word",
+          updateText !== null && String(updateText.text).indexOf("Feinweler") >= 0)
+        harness.namedItem("correctionAdd").clicked()
+        step = 75
+        return
+      }
+
+      if (step === 75) {
+        if (!harness.settled() || widget.service.pendingCorrection !== null) return
+        var fine = harness.wordByText("Feinwelle")
+        check("the existing word keeps its weight", fine ? String(fine.weight) : "missing", harness.wordsBefore)
+        var aliases = fine ? String(fine.aliases) : ""
+        checkTrue("the existing word gains the heard alias", aliases.indexOf("feinweler") >= 0)
+        checkTrue("the existing alias is kept", aliases.indexOf("saved alias") >= 0)
+        var fineCount = 0
+        for (var i = 0; i < harness.words().length; i++) {
+          if (String(harness.words()[i].text) === "Feinwelle") fineCount++
+        }
+        check("no second Feinwelle was added", fineCount, 1)
+        // Ignore adds nothing.
+        widget.service.handleWatcherLine('{"type":"suggestion","id":"suggestion-ignore","heard":"Mausi","corrected":"Maus"}')
+        step = 76
+        return
+      }
+
+      if (step === 76) {
+        if (!harness.settled() || !widget.panel.correctionVisible) return
+        harness.namedItem("correctionIgnore").clicked()
+        checkTrue("ignoring clears the pending suggestion", widget.service.pendingCorrection === null)
+        step = 77
+        return
+      }
+
+      if (step === 77) {
+        check("ignoring adds no word", harness.wordByText("Maus"), null)
+        var ignoredPrompt = harness.namedItem("correctionPrompt")
+        checkTrue("the ignored prompt is hidden", ignoredPrompt === null || !harness.shown(ignoredPrompt))
+        // Closing the panel with a prompt up records a dismissal.
+        widget.service.handleWatcherLine('{"type":"suggestion","id":"suggestion-dismiss","heard":"Brett","corrected":"Bret"}')
+        step = 78
+        return
+      }
+
+      if (step === 78) {
+        if (!harness.settled() || !widget.panel.correctionVisible) return
+        var dismissPrompt = harness.namedItem("correctionPrompt")
+        checkTrue("the third prompt is shown", dismissPrompt !== null && harness.shown(dismissPrompt))
+        widget.panel.hide()
+        checkTrue("closing the panel dismisses the pending suggestion", widget.service.pendingCorrection === null)
+        var gonePrompt = harness.namedItem("correctionPrompt")
+        checkTrue("the dismissed prompt is gone", gonePrompt === null || !harness.shown(gonePrompt))
+        check("dismissing adds no word", harness.wordByText("Bret"), null)
+        // A pair already covered by an alias is not asked about at all: the
+        // panel stays closed and no prompt appears, while the watcher is told
+        // the pair is accepted so it does not offer it again.
+        widget.service.handleWatcherLine('{"type":"suggestion","id":"suggestion-covered","heard":"wlet","corrected":"Welt"}')
+        step = 79
+        return
+      }
+
+      if (step === 79) {
+        if (!harness.settled() || widget.service.pendingCorrection !== null) return
+        checkTrue("a covered pair does not open the panel", widget.opened === false)
+        var coveredPrompt = harness.namedItem("correctionPrompt")
+        checkTrue("a covered pair leaves no prompt", coveredPrompt === null || !harness.shown(coveredPrompt))
+        checkTrue("a covered pair leaves the panel error-free", widget.service.hasError === false)
+        harness.tally()
+        step = 80
         return
       }
     }

@@ -147,6 +147,19 @@ KeyboardPanel {
   readonly property string counter: Model.counterText(fv.words.length, fv.wordLimit)
   readonly property bool atLimit: Model.limitReached(fv.words.length, fv.wordLimit)
 
+  // The corrected-word prompt: visible once the dictionary check finished and
+  // the pair is not already covered by an alias or replacement trigger.
+  readonly property bool correctionVisible: fv.pendingCorrection !== null && fv.correctionChecked
+  readonly property string correctionHeard: fv.pendingCorrection ? String(fv.pendingCorrection.heard) : ""
+  readonly property string correctionCorrected: fv.pendingCorrection ? String(fv.pendingCorrection.corrected) : ""
+  readonly property var correctionPlanState: fv.pendingCorrection !== null
+    ? Model.correctionPlan(fv.pendingCorrection, fv.words, fv.wordLimit)
+    : null
+  readonly property bool correctionAtLimit: correctionPlanState !== null
+    && !correctionPlanState.ok && correctionPlanState.reason === "word.limit"
+  readonly property bool correctionAliasLimit: correctionPlanState !== null
+    && !correctionPlanState.ok && correctionPlanState.reason === "alias.limit"
+
   contentWidth: panel.fittedContentWidth(Style.space(580))
   contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(640))
 
@@ -168,6 +181,9 @@ KeyboardPanel {
     if (!open) {
       editingText = ""
       deleteTarget = ""
+      // A prompt the user closed without choosing is dismissed, so the
+      // watcher applies its cooldown instead of showing it again next time.
+      if (fv.pendingCorrection !== null) fv.dismissCorrection()
     }
     fv.setOpen(open)
     if (open) {
@@ -265,6 +281,14 @@ KeyboardPanel {
     editingText = ""
   }
 
+  function acceptCorrection() {
+    return fv.acceptCorrection()
+  }
+
+  function ignoreCorrection() {
+    fv.ignoreCorrection()
+  }
+
   function addWord(text, weight, aliases) {
     var checked = Model.canSubmitWord(text, fv.words, "", fv.words.length, fv.wordLimit)
     if (!checked.ok) {
@@ -315,6 +339,15 @@ KeyboardPanel {
     function onWriteFinished(command, ok) {
       if (command !== "words update") return
       panel.confirmSavedEdit(ok)
+    }
+  }
+
+  readonly property Connections correctionSignal: Connections {
+    // A fresh suggestion opens the panel so the prompt is seen right away,
+    // like the Mac overlay; closing the panel later dismisses it.
+    target: fv
+    function onCorrectionReady() {
+      if (fv.pendingCorrection !== null && fv.correctionChecked && !panel.open) panel.show()
     }
   }
 
@@ -438,6 +471,106 @@ KeyboardPanel {
             wrapMode: Text.WordWrap
           }
 
+
+          Rectangle {
+            id: correctionCard
+            objectName: "correctionPrompt"
+            visible: panel.correctionVisible
+            width: parent.width
+            implicitHeight: correctionColumn.implicitHeight + Style.space(16)
+            height: implicitHeight
+            radius: Style.cornerRadius
+            color: "transparent"
+            border.width: 1
+            border.color: panel.accent
+
+            ColumnLayout {
+              id: correctionColumn
+              anchors.fill: parent
+              anchors.margins: Style.space(8)
+              spacing: Style.space(6)
+
+              Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: strings.t("correction.title", "Word corrected")
+                color: panel.accent
+                font.family: panel.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                font.weight: Font.DemiBold
+              }
+
+              Text {
+                objectName: "correctionText"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: strings.t("correction.prompt", "FluidVoice heard “%1” and wrote “%2”. Add “%2” to your dictionary?")
+                  .arg(Model.plain(panel.correctionHeard))
+                  .arg(Model.plain(panel.correctionCorrected))
+                color: panel.foreground
+                font.family: panel.fontFamily
+                font.pixelSize: Style.font.body
+                wrapMode: Text.WordWrap
+              }
+
+              Text {
+                objectName: "correctionAliasLimit"
+                Layout.fillWidth: true
+                visible: panel.correctionAliasLimit
+                textFormat: Text.PlainText
+                text: strings.t("alias.limit", "A custom word can have at most 32 aliases. Remove one first.")
+                color: panel.dim
+                font.family: panel.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                wrapMode: Text.WordWrap
+              }
+
+              Text {
+                Layout.fillWidth: true
+                visible: panel.correctionAtLimit
+                textFormat: Text.PlainText
+                text: strings.t("words.limit", "The list is full (256 words). Delete one to add another.")
+                color: panel.dim
+                font.family: panel.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                wrapMode: Text.WordWrap
+              }
+
+              RowLayout {
+                Layout.fillWidth: true
+                spacing: Style.space(8)
+
+                Button {
+                  objectName: "correctionAdd"
+                  text: fv.correctionWriting
+                    ? strings.t("correction.adding", "Adding…")
+                    : strings.t("correction.add", "Add to dictionary")
+                  fontSize: Style.font.bodySmall
+                  selected: true
+                  bordered: true
+                  foreground: panel.foreground
+                  fontFamily: panel.fontFamily
+                  enabled: panel.correctionVisible && !fv.correctionWriting
+                    && !panel.correctionAtLimit && !panel.correctionAliasLimit
+                  onFocusChanged: if (focus) panel.editFocusField = ""
+                  onClicked: panel.acceptCorrection()
+                }
+
+                Button {
+                  objectName: "correctionIgnore"
+                  text: strings.t("correction.ignore", "Ignore")
+                  fontSize: Style.font.bodySmall
+                  foreground: panel.foreground
+                  fontFamily: panel.fontFamily
+                  enabled: panel.correctionVisible && !fv.correctionWriting
+                  onFocusChanged: if (focus) panel.editFocusField = ""
+                  onClicked: panel.ignoreCorrection()
+                }
+
+                Item { Layout.fillWidth: true }
+              }
+            }
+          }
 
           TextField {
             id: searchField

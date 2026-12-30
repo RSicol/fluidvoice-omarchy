@@ -51,9 +51,14 @@ still works. It only sees text fields whose application exposes AT-SPI
 text-change events with the inserted text and offsets - GTK, Qt, Firefox and
 accessibility-enabled Chromium/Electron apps typically do, while terminals and
 apps without an AT-SPI text implementation (or started before the accessibility
-bus was available) may not. Only a single-word change inside the delivered text
-is considered, and grammar-style inflections (`cat` → `cats`, `make` →
-`making`) are ignored just like on the Mac; multi-word rewrites and edits that
+bus was available) may not. GTK4 creates accessible text objects lazily and
+emits no text-change events until a client asks a window for its children, so
+the watcher walks the child references of open applications once at startup and
+of newly announced ones as they appear; this touches only child counts and
+references, never field text or accessible names. Only a single-word change
+inside the delivered text is considered, and grammar-style inflections
+(`cat` → `cats`, `make` → `making`) are ignored just like on the Mac;
+multi-word rewrites and edits that
 touch punctuation outside the delivered range are not candidates. Like the Mac
 prompt, the watcher watches the focused field for up to 30 seconds after a
 dictation, and only remembers the heard/corrected word pairs in

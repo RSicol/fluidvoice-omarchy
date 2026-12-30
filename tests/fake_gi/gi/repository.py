@@ -14,6 +14,8 @@ _state = {
     "quit": False,
     "timers": [],
     "watchers": [],
+    "registered": set(),
+    "realized": set(),
 }
 
 IO_IN = 1
@@ -50,7 +52,47 @@ class _Event:
 
 class _EventListener:
     def register(self, event_type):
+        _state["registered"].add(event_type)
         return True
+
+
+class _LazyAccessible:
+    """GTK4-like accessible that realizes a child only when it is fetched.
+
+    Calls to get_child_count do not realize children; get_child_at_index is the
+    query a screen reader makes and the only one that gives the child an AT-SPI
+    context that can emit text-changed signals.
+    """
+
+    def __init__(self, path, children=None):
+        self.path = path
+        self._children = list(children or [])
+
+    def get_child_count(self):
+        return len(self._children)
+
+    def get_child_at_index(self, index):
+        if index < 0 or index >= len(self._children):
+            return None
+        child = self._children[index]
+        _state["realized"].add(child.path)
+        return child
+
+
+class _LazyDesktop(_LazyAccessible):
+    pass
+
+
+def _lazy_app(app_path="/org/a11y/atspi/accessible/app",
+              frame_path="/org/a11y/atspi/accessible/frame",
+              text_path="/org/a11y/atspi/accessible/5"):
+    text = _LazyAccessible(text_path)
+    frame = _LazyAccessible(frame_path, [text])
+    return _LazyAccessible(app_path, [frame])
+
+
+def _lazy_mode():
+    return os.environ.get("FAKE_ATSPI_LAZY", "0") == "1"
 
 
 class _Text:
@@ -76,6 +118,17 @@ class Atspi:
     @staticmethod
     def event_quit():
         _state["quit"] = True
+
+    @staticmethod
+    def get_desktop(index=0):
+        children = []
+        if _lazy_mode() and os.environ.get("FAKE_ATSPI_LAZY_INITIAL", "1") != "0":
+            children.append(_lazy_app(
+                os.environ.get("FAKE_ATSPI_LAZY_APP_PATH", "/org/a11y/atspi/accessible/app"),
+                os.environ.get("FAKE_ATSPI_LAZY_FRAME_PATH", "/org/a11y/atspi/accessible/frame"),
+                os.environ.get("FAKE_ATSPI_LAZY_TEXT_PATH", "/org/a11y/atspi/accessible/5"),
+            ))
+        return _LazyDesktop("/org/a11y/atspi/accessible/root", children)
 
 
 class GLib:
@@ -116,6 +169,10 @@ def _run_action(action):
     kind = action.get("kind")
     if kind == "event":
         source = _Source(action.get("pid", 1), action.get("path", "/org/a11y/atspi/accessible/1"), action.get("text", ""))
+        if _lazy_mode() and source.path not in _state["realized"]:
+            # Mirrors GTK4: a text widget without a realized accessible context
+            # emits no text-changed signal at all.
+            return
         if action.get("event") == "insert":
             event = _Event(
                 "object:text-changed:insert",
@@ -128,6 +185,26 @@ def _run_action(action):
             event = _Event("object:text-changed:update", source)
         else:
             event = _Event("object:text-changed:delete", source, action.get("offset", 0), action.get("length", 0), action.get("data", ""))
+        if event.type not in _state["registered"]:
+            return
+        callback = _state["callback"]
+        if callback is not None:
+            callback(event)
+    elif kind == "children_changed":
+        app = _lazy_app(
+            action.get("app_path", "/org/a11y/atspi/accessible/app"),
+            action.get("frame_path", "/org/a11y/atspi/accessible/frame"),
+            action.get("text_path", "/org/a11y/atspi/accessible/5"),
+        )
+        event = _Event(
+            "object:children-changed:add",
+            _LazyDesktop("/org/a11y/atspi/accessible/root"),
+            action.get("index", 0),
+            0,
+            app,
+        )
+        if event.type not in _state["registered"]:
+            return
         callback = _state["callback"]
         if callback is not None:
             callback(event)

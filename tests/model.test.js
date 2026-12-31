@@ -440,4 +440,15 @@ test("the correction plan adds a new word or merges an alias into an existing on
   assert.equal(Model.correctionPlan(null, [], 256).reason, "correction.invalid")
   assert.equal(Model.correctionPlan({ heard: "Welt", corrected: "welt" }, [], 256).reason, "correction.invalid")
   assert.equal(Model.correctionPlan({ heard: "Wlet", corrected: "" }, [], 256).reason, "correction.invalid")
+
+  // A corrected phrase is stored as a multi-word word with the heard phrase as alias.
+  const phrase = Model.correctionPlan({ heard: "Guten Morgen", corrected: "Hallo Welt" }, [], 256)
+  assert.equal(phrase.ok, true)
+  assert.equal(phrase.kind, "add")
+  assert.equal(phrase.text, "Hallo Welt")
+  assert.equal(phrase.aliasLine, "Guten Morgen")
+  // The dictionary entry limit is 128 characters, the watcher's candidate limit.
+  const longest = Model.correctionPlan({ heard: "a".repeat(128), corrected: "b".repeat(128) }, [], 256)
+  assert.equal(longest.ok, true)
+  assert.equal(Model.correctionPlan({ heard: "a".repeat(129), corrected: "b".repeat(128) }, [], 256).reason, "word.tooLong")
 })

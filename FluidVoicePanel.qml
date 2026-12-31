@@ -493,7 +493,7 @@ KeyboardPanel {
               Text {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
-                text: strings.t("correction.title", "Word corrected")
+                text: strings.t("correction.title", "Text corrected")
                 color: panel.accent
                 font.family: panel.fontFamily
                 font.pixelSize: Style.font.bodySmall

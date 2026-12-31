@@ -84,7 +84,7 @@
   "footer.busy": "Talking to FluidVoice…",
   "footer.endpoint": "Endpoint",
   "delete.confirm": "Delete this word from FluidVoice's dictionary?\n\n%1",
-  "correction.title": "Word corrected",
+  "correction.title": "Text corrected",
   "correction.prompt": "FluidVoice heard “%1” and wrote “%2”. Add “%2” to your dictionary?",
   "correction.add": "Add to dictionary",
   "correction.adding": "Adding…",

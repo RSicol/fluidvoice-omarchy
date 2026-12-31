@@ -11,9 +11,9 @@ configurable today" status instead of fields it cannot reach. It also works
 when FluidVoice runs on the same machine - the endpoint is configurable.
 
 On a Linux desktop that dictates through **Voxtype** instead of FluidVoice's
-own hotkey, the plugin also brings the Mac's corrected-word prompt: when a word
-delivered by Voxtype is corrected in the focused text field, the panel asks
-whether to add the corrected word to the dictionary.
+own hotkey, the plugin also brings the Mac's corrected-word prompt: when a word,
+phrase or sentence delivered by Voxtype is corrected in the focused text field,
+the panel asks whether to add the corrected text to the dictionary.
 
 ![The panel, rendered from this repository's QML](preview.png)
 
@@ -31,7 +31,7 @@ shown are invented.*
 | Bar icon | F glyph in the bar section you place it in. One health check at shell start decides its state: full strength when FluidVoice answered - also when it answered with a refusal, because the tooltip then says it refuses the request and to check the endpoint and the port - dimmed only when it gave no answer at all, and full strength with a "not checked yet" tooltip before the first check. |
 | Panel | A left sidebar lists FluidVoice's areas (Dashboard, History, Stats, Speech and AI, Custom Dictionary, Command Mode, File Transcription, Fluid Meet, General settings). The Custom Dictionary is the editable area: search, add (with weight and aliases), edit, delete behind a confirmation. The other areas show why they are not connected, and where the FluidVoice 1.6.15 source documents the native settings, that information - labelled as source information, never as live values. |
 | Review basket | "Review changes" collects what the dictionary forms hold - a half-typed new word, an edit still open, a save on its way - so you can see planned changes before they are applied. It never writes anything by itself. |
-| Correction prompt | After Voxtype delivers a dictation, `bin/fvcorrect.py` compares the focused text field through AT-SPI while you edit it. A single-word correction inside the delivered text opens the panel with the heard and corrected words: **Add to dictionary** adds the corrected word (or merges the heard spelling into an existing word's aliases) through the same helper and read-back as the dictionary editor; **Ignore** leaves the dictionary untouched and never asks for that pair again; closing the panel dismisses the prompt for a 7-day cooldown. The policy matches FluidVoice 1.6.15's Mac prompt: one correction is enough to ask, corrections are counted over 7 days, at most three prompts are dismissed per session, and up to 200 pairs are kept for 30 days. A pair already reachable through a custom word alias or a replacement trigger is not asked about. |
+| Correction prompt | After Voxtype delivers a dictation, `bin/fvcorrect.py` compares the focused text field through AT-SPI while you edit it. A correction of a word, phrase or sentence inside the delivered text opens the panel with the heard and corrected text: **Add to dictionary** adds the corrected text (or merges the heard spelling into an existing word's aliases) through the same helper and read-back as the dictionary editor; **Ignore** leaves the dictionary untouched and never asks for that pair again; closing the panel dismisses the prompt for a 7-day cooldown. The policy matches FluidVoice 1.6.15's Mac prompt: one correction is enough to ask, corrections are counted over 7 days, at most three prompts are dismissed per session, and up to 200 pairs are kept for 30 days. A pair already reachable through a custom word alias or a replacement trigger is not asked about. Submitting the message and clearing the composer right after the correction still offers the prompt. |
 | Writes | The panel uses the list FluidVoice returns. A changed count, a missing or lingering word, or a mismatch in edited fields is reported as a conflict; normal alias normalization is not a conflict. If the read-back fails, the panel leaves the last known list in place and asks you to refresh before trying again. |
 | Limits | 256 custom words (the model's own limit), reflected in the counter and enforced before writing. |
 
@@ -49,21 +49,27 @@ Voxtype 1.4's `outcome.json` in `$XDG_RUNTIME_DIR/voxtype` and a Python with
 PyGObject's `Atspi` typelib; without either it exits quietly and the plugin
 still works. It only sees text fields whose application exposes AT-SPI
 text-change events with the inserted text and offsets - GTK, Qt, Firefox and
-accessibility-enabled Chromium/Electron apps typically do, while terminals and
-apps without an AT-SPI text implementation (or started before the accessibility
-bus was available) may not. GTK4 creates accessible text objects lazily and
-emits no text-change events until a client asks a window for its children, so
-the watcher walks the child references of open applications once at startup and
-of newly announced ones as they appear; this touches only child counts and
-references, never field text or accessible names. Only a single-word change
-inside the delivered text is considered, and grammar-style inflections
-(`cat` → `cats`, `make` → `making`) are ignored just like on the Mac;
-multi-word rewrites and edits that
-touch punctuation outside the delivered range are not candidates. Like the Mac
-prompt, the watcher watches the focused field for up to 30 seconds after a
-dictation, and only remembers the heard/corrected word pairs in
-`$XDG_STATE_HOME/fluidvoice-corrections.json` (mode 600, up to 200 pairs);
-field text is never stored, logged or sent anywhere.
+Chromium/Electron apps do once their accessibility tree is active. GTK4 creates
+accessible text objects lazily and emits no text-change events until a client
+asks a window for its children; Chromium and Electron keep their renderer
+accessibility tree off on Linux until a client calls `GetAttributes` on a
+frame. The watcher therefore walks the child references of open applications
+once at startup and of newly announced ones as they appear, and asks each
+application and top-level frame for its attributes on the way; this touches
+only child counts, child references and frame attributes, never field text or
+accessible names. Terminals and apps without an AT-SPI text implementation may
+never expose a field, and an app started before the accessibility bus was
+available stays invisible to AT-SPI until it is restarted; on the other hand
+the text-changed events themselves also require the target window to be mapped
+and focused, which is normal while dictating into it. A correction of a word,
+phrase or sentence inside the delivered text is considered, up to 128
+characters per side (the dictionary's own entry limit), and grammar-style
+inflections of a single word (`cat` → `cats`, `make` → `making`) are ignored
+just like on the Mac; edits that touch punctuation outside the delivered range
+are not candidates. Like the Mac prompt, the watcher watches the focused field
+for up to 30 seconds after a dictation, and only remembers the heard/corrected
+text pairs in `$XDG_STATE_HOME/fluidvoice-corrections.json` (mode 600, up to
+200 pairs); field text is never stored, logged or sent anywhere.
 
 ## Requirements
 

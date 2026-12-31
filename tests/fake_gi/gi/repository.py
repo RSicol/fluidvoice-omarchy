@@ -95,6 +95,33 @@ def _lazy_mode():
     return os.environ.get("FAKE_ATSPI_LAZY", "0") == "1"
 
 
+def _wake_mode():
+    return os.environ.get("FAKE_ATSPI_WAKE", "0") == "1"
+
+
+class _WakeFrame(_LazyAccessible):
+    """Chromium-like frame: its text tree exists only after GetAttributes."""
+
+    def __init__(self, path, children=None):
+        super().__init__(path, children)
+        self._awake = False
+
+    def get_attributes(self):
+        self._awake = True
+        _state["woken"] = True
+        return {}
+
+    def get_child_count(self):
+        return len(self._children) if self._awake else 0
+
+    def get_child_at_index(self, index):
+        if not self._awake or index < 0 or index >= len(self._children):
+            return None
+        child = self._children[index]
+        _state["realized"].add(child.path)
+        return child
+
+
 class _Text:
     @staticmethod
     def get_text(source, start, end):
@@ -122,7 +149,12 @@ class Atspi:
     @staticmethod
     def get_desktop(index=0):
         children = []
-        if _lazy_mode() and os.environ.get("FAKE_ATSPI_LAZY_INITIAL", "1") != "0":
+        if _wake_mode():
+            text = _LazyAccessible("/org/a11y/atspi/accessible/5")
+            frame = _WakeFrame("/org/a11y/atspi/accessible/frame", [text])
+            app = _LazyAccessible("/org/a11y/atspi/accessible/app", [frame])
+            children.append(app)
+        elif _lazy_mode() and os.environ.get("FAKE_ATSPI_LAZY_INITIAL", "1") != "0":
             children.append(_lazy_app(
                 os.environ.get("FAKE_ATSPI_LAZY_APP_PATH", "/org/a11y/atspi/accessible/app"),
                 os.environ.get("FAKE_ATSPI_LAZY_FRAME_PATH", "/org/a11y/atspi/accessible/frame"),
@@ -172,6 +204,9 @@ def _run_action(action):
         if _lazy_mode() and source.path not in _state["realized"]:
             # Mirrors GTK4: a text widget without a realized accessible context
             # emits no text-changed signal at all.
+            return
+        if _wake_mode() and not _state.get("woken"):
+            # Mirrors Chromium: no renderer text events until a frame is woken.
             return
         if action.get("event") == "insert":
             event = _Event(

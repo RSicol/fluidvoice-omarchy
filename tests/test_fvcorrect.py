@@ -51,11 +51,21 @@ class DetectorTests(unittest.TestCase):
         # the hyphen is not a boundary, so the token starts before the range.
         self.assertIsNone(fv.candidate("a-Wlet", "a-Welt", (2, 4)))
 
-    def test_multiword_corrections_are_not_candidates(self):
-        self.assertIsNone(fv.candidate("Guten Morgen", "Hallo Welt", (0, 12)))
-        # A one-word change inside a longer dictation is still a candidate.
+    def test_phrase_corrections_are_candidates(self):
+        # A phrase or sentence rewrite inside the dictation can be adopted too;
+        # FluidVoice custom words accept multi-word entries up to 128 chars.
+        self.assertEqual(fv.candidate("Guten Morgen", "Hallo Welt", (0, 12)),
+                         {"heard": "Guten Morgen", "corrected": "Hallo Welt"})
+        self.assertEqual(fv.candidate("Sag Guten Morgen.", "Sag Hallo Welt.", (4, 13)),
+                         {"heard": "Guten Morgen", "corrected": "Hallo Welt"})
+        # A one-word change inside a longer dictation stays a single-word pair.
         self.assertEqual(fv.candidate("Guten Morgen Welt", "Guten Abend Welt", (6, 13)),
                          {"heard": "Morgen", "corrected": "Abend"})
+
+    def test_phrase_candidates_use_the_dictionary_length_limit(self):
+        self.assertEqual(fv.candidate("a" * 128, "b" * 128, (0, 128)),
+                         {"heard": "a" * 128, "corrected": "b" * 128})
+        self.assertIsNone(fv.candidate("a" * 129, "b" * 129, (0, 129)))
 
     def test_short_or_nonword_edits_are_not_candidates(self):
         self.assertIsNone(fv.candidate("Ich habe W", "Ich habe Welt", (9, 5)))
@@ -78,6 +88,13 @@ class DetectorTests(unittest.TestCase):
 
     def test_edit_policy_keeps_spelling_repairs_and_short_names(self):
         for heard, corrected in (("Wlet", "Welt"), ("jon", "john"), ("Jo", "Jos"), ("Wort", "Wörter")):
+            self.assertTrue(fv.edit_policy_allows(heard, corrected), "%s -> %s" % (heard, corrected))
+
+    def test_edit_policy_allows_phrase_rewrites(self):
+        # The English inflection rule is about one word; phrase rewrites are
+        # judged by is_meaningful_correction.
+        for heard, corrected in (("Guten Morgen", "Hallo Welt"), ("Wlet", "Hallo Welt"),
+                                 ("Guten Morgen", "Welt")):
             self.assertTrue(fv.edit_policy_allows(heard, corrected), "%s -> %s" % (heard, corrected))
 
     def test_change_continues_candidate(self):
@@ -260,6 +277,33 @@ class WatcherTests(unittest.TestCase):
         suggestion = self.advance(2)
         self.assertEqual(suggestion["heard"], "Wlet")
         self.assertEqual(suggestion["corrected"], "Welt")
+
+    def test_submitting_and_clearing_the_field_still_offers_the_correction(self):
+        self.deliver("Das ist Wlet.")
+        self.watcher.handle_delete(self.now, self.key, "Davor. Das ist . Danach.")
+        self.now += 50
+        self.watcher.handle_insert(self.now, self.key, 17, 4, "Welt", "Davor. Das ist Welt. Danach.")
+        self.now += 40
+        # Sending the message clears the composer before the completion pause.
+        self.watcher.handle_delete(self.now, self.key, "")
+        self.now += 40
+        # Typing the next message must not erase the captured correction.
+        self.watcher.handle_insert(self.now, self.key, 0, 5, "Hallo", "Hallo")
+        self.assertIsNone(self.advance(900))
+        suggestion = self.advance(100)
+        self.assertIsNotNone(suggestion)
+        self.assertEqual(suggestion["heard"], "Wlet")
+        self.assertEqual(suggestion["corrected"], "Welt")
+        self.assertIsNone(self.advance(5000))
+
+    def test_phrase_correction_inside_dictation_is_a_suggestion(self):
+        self.deliver("Guten Morgen alle")
+        self.watcher.handle_delete(self.now, self.key, "Davor. Hallo Welt alle Danach.")
+        self.assertIsNone(self.advance(2999))
+        suggestion = self.advance(2)
+        self.assertIsNotNone(suggestion)
+        self.assertEqual(suggestion["heard"], "Guten Morgen")
+        self.assertEqual(suggestion["corrected"], "Hallo Welt")
 
     def test_typing_after_the_inserted_range_does_not_trigger(self):
         self.deliver("Ich sage Wlet")
@@ -462,6 +506,50 @@ class RuntimeHelperTests(unittest.TestCase):
         self.assertEqual(fv.prime_accessible(root), 4)
         self.assertEqual(leaf.child_count_calls, 1)
 
+    def test_prime_accessible_wakes_top_level_frames_before_reading_them(self):
+        class Frame:
+            def __init__(self):
+                self.woken = False
+                self.calls = []
+                self.leaf = Leaf()
+
+            def get_attributes(self):
+                self.calls.append("wake")
+                self.woken = True
+                return {"toolkit": "chromium"}
+
+            def get_child_count(self):
+                self.calls.append("count")
+                return 1 if self.woken else 0
+
+            def get_child_at_index(self, index):
+                return self.leaf if self.woken and index == 0 else None
+
+            def get_name(self):
+                raise AssertionError("priming must not read accessible names")
+
+        class Leaf:
+            def get_child_count(self):
+                return 0
+
+            def get_attributes(self):
+                raise AssertionError("priming only wakes applications and frames")
+
+        class App:
+            def __init__(self):
+                self.frame = Frame()
+
+            def get_child_count(self):
+                return 1
+
+            def get_child_at_index(self, index):
+                return self.frame if index == 0 else None
+
+        app = App()
+        self.assertEqual(fv.prime_accessible(app), 3)
+        self.assertTrue(app.frame.woken)
+        self.assertEqual(app.frame.calls[0], "wake")
+
     def test_prime_accessible_respects_budget_and_survives_failures(self):
         class BadCount:
             def get_child_count(self):
@@ -634,6 +722,16 @@ class SubprocessIntegrationTests(unittest.TestCase):
          "path": "/org/a11y/atspi/accessible/5", "offset": 6, "length": 4,
          "data": "Welt", "text": "Hallo Welt"},
     ]
+
+    def test_watcher_wakes_a_chromium_like_tree_via_get_attributes(self):
+        suggestion, stored, errors = self.run_case(
+            {"FAKE_ATSPI_WAKE": "1"},
+            script=self.lazy_script)
+        self.assertIsNotNone(
+            suggestion, "the Chromium-like frame was not woken; stderr: %s" % errors[-1000:])
+        self.assertEqual((suggestion["heard"], suggestion["corrected"]), ("Wlet", "Welt"))
+        records = stored.get("records", {})
+        self.assertTrue(records and all(record.get("is_accepted") for record in records.values()))
 
     def test_watcher_primes_an_already_open_gtk_application(self):
         suggestion, stored, errors = self.run_case(

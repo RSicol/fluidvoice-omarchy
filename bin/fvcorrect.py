@@ -7,8 +7,8 @@ desktop where Voxtype delivers the dictation instead, nothing watches that
 field. This helper fills the gap for the plugin: it listens to AT-SPI text
 changes, learns which text object received a Voxtype dictation from the
 outcome file (and the AT-SPI insertion event), and compares the field's text
-while the user edits it. A single-word correction inside the inserted range is
-recorded and offered as one JSON line on stdout:
+while the user edits it. A word or phrase correction inside the inserted range
+is recorded and offered as one JSON line on stdout:
 
     {"type":"suggestion","id":"...","heard":"Wlet","corrected":"Welt"}
 
@@ -36,8 +36,10 @@ import time
 import unicodedata
 import uuid
 
-MAX_CANDIDATE_LENGTH = 40
-MAX_COMBINED_LENGTH = 70
+# FluidVoice stores custom words and aliases up to 128 characters, so phrase
+# corrections use the same bound.
+MAX_CANDIDATE_LENGTH = 128
+MAX_COMBINED_LENGTH = 256
 MAX_FIELD_LENGTH = 100_000
 MATCH_LOOKBACK_MS = 3000
 MATCH_WINDOW_MS = 3000
@@ -45,9 +47,12 @@ RECENT_EVENT_MS = 8000
 
 # GTK4 builds accessible objects lazily: a text widget gets its AT-SPI context
 # only after a client asks its parent for children through GetChildAtIndex.
-# Until that context exists GTK emits no text-changed signals for it, so the
-# watcher walks newly announced and already-running accessible trees once
-# (only role-agnostic child queries, never text or names) to make them live.
+# Chromium and Electron keep their renderer accessibility tree off on Linux
+# until a client calls GetAttributes on a frame; once woken they build the
+# tree and emit text-changed signals themselves. The watcher therefore walks
+# newly announced and already-running accessible trees once and asks each
+# application and top-level frame for its attributes on the way (never text or
+# accessible names).
 PRIME_MAX_DEPTH = 16
 PRIME_MAX_CHILDREN = 80
 PRIME_MAX_NODES = 600
@@ -142,15 +147,13 @@ def cleaned_candidate(value):
         left += 1
     while right > left and _is_edge(value[right - 1]):
         right -= 1
-    return value[left:right]
+    return " ".join(value[left:right].split())
 
 
 def is_valid_candidate(value):
     if not value or len(value) > MAX_CANDIDATE_LENGTH:
         return False
-    if not any(_is_alnum(ch) for ch in value):
-        return False
-    return len(value.split()) == 1
+    return any(_is_alnum(ch) for ch in value)
 
 
 def is_meaningful_correction(heard, corrected):
@@ -196,15 +199,17 @@ def _is_inflection(base, changed):
 
 
 def edit_policy_allows(heard, corrected):
-    if not _is_single_word(heard) or not _is_single_word(corrected):
+    if not heard or not corrected:
         return False
     before = heard.lower()
     after = corrected.lower()
     if before == after:
         return heard != corrected
-    # Keep deliberate brand capitalization and spelling repairs; only English
-    # inflections are excluded, matching the Mac policy.
-    return not _is_inflection(before, after) and not _is_inflection(after, before)
+    # The inflection exclusion describes a single word (cat -> cats); a phrase
+    # rewrite is judged by is_meaningful_correction alone.
+    if _is_single_word(heard) and _is_single_word(corrected):
+        return not _is_inflection(before, after) and not _is_inflection(after, before)
+    return True
 
 
 def candidate(before, after, inserted_range, allows_insertion_at_end=False):
@@ -423,6 +428,7 @@ class PendingCorrection:
         self.after_value = after_value
         self.inserted_range = inserted_range
         self.corrected_range = corrected_range
+        self.finalized = False
 
 
 class ObservationSession:
@@ -581,6 +587,19 @@ class CorrectionWatcher:
 
         if session.pending is not None:
             pending = session.pending
+            if pending.finalized:
+                return
+            if full_text == "":
+                # Submitting a message clears the composer before the completion
+                # pause ends. That is a destructive edit for the text field but
+                # the corrected text was already there; keep the captured
+                # before/after values and offer the suggestion now.
+                pending.finalized = True
+                original = session.pending_due_ms if session.pending_due_ms is not None else now_ms + self.completion_ms
+                session.pending_due_ms = min(original, now_ms + self.completion_ms)
+                session.last_value = full_text
+                session.inserted_range[1] = 0
+                return
             if pending.corrected_range is not None:
                 continues = change_continues_candidate(change, full_text, pending.corrected_range)
             else:
@@ -675,11 +694,27 @@ def source_key(source):
     return "%s:%s" % (pid, path)
 
 
+def wake_accessible(node):
+    """Request attributes on an accessible to wake Chromium/Electron trees.
+
+    Chromium keeps renderer accessibility off on Linux until a client calls
+    GetAttributes on a frame. The returned attributes are discarded.
+    """
+    getter = getattr(node, "get_attributes", None)
+    if not callable(getter):
+        return
+    try:
+        getter()
+    except Exception:
+        pass
+
+
 def prime_accessible(node, budget=None):
     """Query an accessible subtree so lazily-created child contexts exist.
 
-    Returns the number of accessibles touched. Only child counts and child
-    references are read; field text and accessible names stay untouched.
+    Returns the number of accessibles touched. Only child counts, child
+    references and frame attributes are read; field text and accessible names
+    stay untouched.
     """
     if budget is None:
         budget = {"nodes": PRIME_MAX_NODES}
@@ -691,6 +726,8 @@ def prime_accessible(node, budget=None):
             continue
         budget["nodes"] -= 1
         spent += 1
+        if depth <= 1:
+            wake_accessible(current)
         try:
             count = current.get_child_count()
         except Exception:

@@ -225,12 +225,18 @@ from `GET /v1/health`; a 404 or 405 on a route is shown instead of retried.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v   # helper against the fake API
+python3 -B -m unittest discover -s tests   # helper against the fake API
 node --test tests/model.test.js            # panel logic
 omarchy plugin validate .                  # what the shell checks at load time
 python3 tests/qml_logic.py                 # real QML, offscreen
 python3 tests/render_preview.py            # regenerate preview.png
 ```
+
+Every pull request runs these checks on GitHub Actions: the Python and Node
+tests on Ubuntu, and `omarchy plugin validate .`, `tests/render_preview.py` and
+`tests/qml_logic.py` in an Arch Linux container with Quickshell and the pinned
+Omarchy shell modules. `.infinitary/settings.json` sets `requireChecks: true`,
+so the merge waits for the green check.
 
 `tests/qml_logic.py` runs `quickshell -p` offscreen against
 `tools/fake-fluidvoice.py` and drives the real `BarWidget.qml`,

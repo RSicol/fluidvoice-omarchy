@@ -1,0 +1,49 @@
+name: PR checks
+
+# Every pull request runs the documented Python and Node tests on Ubuntu and
+# the Omarchy-only checks in an Arch Linux container. With Require pull
+# request checks on (.infinitary/settings.json), the merge waits for this job.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pr-checks:
+    name: PR checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python tests
+        run: python3 -B -m unittest discover -s tests
+
+      - name: Node tests
+        run: node --test tests/model.test.js
+
+      - name: Build Arch test container
+        run: |
+          docker build -t fluidvoice-arch-ci -f - . <<'DOCKER'
+          FROM archlinux:latest
+          RUN pacman -Syu --noconfirm --needed --disable-sandbox \
+                bash ca-certificates git jq nodejs python quickshell \
+           && git init /opt/omarchy \
+           && git -C /opt/omarchy remote add origin https://github.com/omacom/omarchy.git \
+           && git -C /opt/omarchy fetch --depth 1 origin 655b135fd15ff7cdd7dca7e68aae21f6b127df46 \
+           && git -C /opt/omarchy checkout --detach FETCH_HEAD
+          ENV OMARCHY_SHELL=/opt/omarchy/shell
+          ENV PATH="/opt/omarchy/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+          WORKDIR /work
+          DOCKER
+
+      - name: Validate plugin manifest
+        run: docker run --rm -v "$PWD:/work" -w /work fluidvoice-arch-ci omarchy plugin validate .
+
+      - name: Render preview
+        run: docker run --rm -v "$PWD:/work" -w /work fluidvoice-arch-ci python3 tests/render_preview.py
+
+      - name: QML harness
+        run: docker run --rm -v "$PWD:/work" -w /work fluidvoice-arch-ci python3 tests/qml_logic.py
